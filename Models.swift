@@ -140,7 +140,7 @@ struct DoseTime: Codable, Hashable, Comparable, Identifiable {
 
     var label: String {
         let h = hour % 12 == 0 ? 12 : hour % 12
-        return Digits.s(String(format: "%d:%02d", h, minute)) + (hour < 12 ? " ص" : " م")
+        return Digits.s(String(format: "%d:%02d", h, minute)) + (hour < 12 ? " صباحاً" : " مساءً")
     }
 
     var period: Period {

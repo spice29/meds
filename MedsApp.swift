@@ -152,11 +152,13 @@ struct RootView: View {
             }
         }
         .onAppear {
+            DispatchQueue.main.async { KeyboardHelper.install() }
             if locked { authenticate() }
         }
         .onReceive(tick) { _ in store.refresh() }
         .onChange(of: phase) { p in
             if p == .active {
+                KeyboardHelper.install()
                 store.appBecameActive()
                 if locked { authenticate() }
             } else if p == .background && settings.value.requireBiometric {

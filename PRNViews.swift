@@ -106,7 +106,7 @@ struct PRNCard: View {
                 .tint(ok ? Color.green : accent)
 
             if let l = last {
-                Text("آخر جرعة \(l.formatted(date: .omitted, time: .shortened)) · قبل \(durationText(Int(-l.timeIntervalSinceNow / 60)))")
+                Text("آخر جرعة \(timeText(l)) · قبل \(durationText(Int(-l.timeIntervalSinceNow / 60)))")
                     .font(.footnote)
                     .foregroundStyle(Color.softText)
             } else {
@@ -142,7 +142,7 @@ struct PRNCard: View {
                 ForEach(store.prnToday, id: \.self) { d in
                     Button { removing = d } label: {
                         HStack(spacing: 4) {
-                            Text(d.formatted(date: .omitted, time: .shortened))
+                            Text(timeText(d))
                             if let p = store.prnPainLevel(d) {
                                 Text("· ألم \(Digits.n(p))")
                             }
@@ -323,12 +323,12 @@ struct PRNSettingsView: View {
             Section {
                 Toggle("تتبع الكمية المتبقية", isOn: $cfg.tracksStock)
                 if cfg.tracksStock {
-                    Stepper(value: $cfg.stock, in: 0...5000, step: cfg.form == .liquid ? 10 : 1) {
-                        HStack {
-                            Text("المتوفر حالياً")
-                            Spacer()
-                            Text(fmt(cfg.stock)).bold()
-                        }
+                    HStack {
+                        Text("المتوفر حالياً")
+                        Spacer()
+                        NumberField(placeholder: "0", value: $cfg.stock)
+                        Stepper("", value: $cfg.stock, in: 0...5000, step: cfg.form == .liquid ? 10 : 1)
+                            .labelsHidden()
                     }
                 }
                 Toggle("اسألني عن درجة الألم بعد كل جرعة", isOn: $cfg.askPain)
@@ -340,6 +340,7 @@ struct PRNSettingsView: View {
         }
         .scrollContentBackground(.hidden)
         .background(ThemedBackground().ignoresSafeArea())
+        .keyboardTools()
         .navigationTitle("إعدادات \(cfg.name)")
         .navigationBarTitleDisplayMode(.inline)
         .toolbar {

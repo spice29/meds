@@ -202,8 +202,8 @@ struct MedEditor: View {
     @State private var med: Medication
     @State private var hasEnd: Bool
     @State private var endDate: Date
-    @State private var pickerDate: Date =
-        Calendar.current.date(bySettingHour: 12, minute: 0, second: 0, of: Date()) ?? Date()
+    @State private var pickHour = 12
+    @State private var pickMinute = 0
     @State private var confirmDelete = false
 
     private static let presets = [DoseTime(hour: 8, minute: 0),
@@ -237,8 +237,7 @@ struct MedEditor: View {
     }
 
     private func addPicked() {
-        let c = Calendar.current.dateComponents([.hour, .minute], from: pickerDate)
-        let t = DoseTime(hour: c.hour ?? 8, minute: c.minute ?? 0)
+        let t = DoseTime(hour: pickHour, minute: pickMinute)
         if !med.times.contains(t) {
             med.times.append(t)
             med.times.sort()
@@ -312,8 +311,9 @@ struct MedEditor: View {
                     }
 
                     HStack {
-                        DatePicker("وقت آخر", selection: $pickerDate,
-                                   displayedComponents: .hourAndMinute)
+                        Text("وقت آخر")
+                        Spacer()
+                        TimeOfDayPicker(hour: $pickHour, minute: $pickMinute)
                         Button("إضافة") { addPicked() }
                             .buttonStyle(.borderless)
                     }
@@ -322,20 +322,20 @@ struct MedEditor: View {
                 Section {
                     Toggle("تتبع الحبات المتبقية", isOn: $med.tracksStock)
                     if med.tracksStock {
-                        Stepper(value: $med.stock, in: 0...5000,
-                                step: med.form == .liquid ? 10 : 1) {
-                            HStack {
-                                Text("العدد المتوفر حالياً:")
-                                Spacer()
-                                Text(fmt(med.stock)).bold()
-                            }
+                        HStack {
+                            Text("العدد المتوفر حالياً:")
+                            Spacer()
+                            NumberField(placeholder: "0", value: $med.stock)
+                            Stepper("", value: $med.stock, in: 0...5000,
+                                    step: med.form == .liquid ? 10 : 1)
+                                .labelsHidden()
                         }
-                        Stepper(value: $med.lowStockAt, in: 0...500, step: 1) {
-                            HStack {
-                                Text("تنبيه النقص عند:")
-                                Spacer()
-                                Text(fmt(med.lowStockAt)).bold()
-                            }
+                        HStack {
+                            Text("تنبيه النقص عند:")
+                            Spacer()
+                            NumberField(placeholder: "0", value: $med.lowStockAt)
+                            Stepper("", value: $med.lowStockAt, in: 0...500, step: 1)
+                                .labelsHidden()
                         }
                     }
                 } header: {
@@ -367,6 +367,7 @@ struct MedEditor: View {
             }
             .scrollContentBackground(.hidden)
             .background(ThemedBackground().ignoresSafeArea())
+            .keyboardTools()
             .navigationTitle(isNew ? "دواء جديد" : "بيانات الدواء")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {

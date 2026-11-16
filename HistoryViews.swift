@@ -166,7 +166,7 @@ struct HistoryRow: View {
                 }
             }
             if let at = stat.confirmedAt {
-                Text("مؤكد الساعة \(at.formatted(date: .omitted, time: .shortened))")
+                Text("مؤكد الساعة \(timeText(at))")
                     .font(.caption).foregroundStyle(Color.green)
             }
             if stat.total != nil {

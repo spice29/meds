@@ -38,9 +38,12 @@ struct SettingsView: View {
                 privacySection
                 dataSection
                 aboutSection
+                Section { Color.clear.frame(height: 16) }
+                    .listRowBackground(Color.clear)
             }
             .scrollContentBackground(.hidden)
             .background(ThemedBackground().ignoresSafeArea())
+            .keyboardTools()
             .navigationTitle("الإعدادات")
             .task { notifOK = await NotificationManager.shared.isAuthorized() }
             .onChange(of: phase) { p in
@@ -52,6 +55,12 @@ struct SettingsView: View {
                 BackupView().appSheetEnv(store, settingsStore)
             }
         }
+    }
+
+    private var versionLine: String {
+        let v = Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "-"
+        let b = Bundle.main.infoDictionary?["CFBundleVersion"] as? String ?? "-"
+        return "جرعتي · الإصدار " + Digits.s("\(v) (\(b))")
     }
 
     // MARK: العرض
@@ -125,13 +134,13 @@ struct SettingsView: View {
         Section {
             Picker("بداية اليوم", selection: $settingsStore.value.dayStartHour) {
                 ForEach(0..<7, id: \.self) { h in
-                    Text(h == 0 ? "12:00 ص (منتصف الليل)" : "\(h):00 ص").tag(h)
+                    Text(h == 0 ? Digits.s("12:00") + " صباحاً (منتصف الليل)" : Digits.s("\(h):00") + " صباحاً").tag(h)
                 }
             }
         } header: {
             Text("اليوم")
         } footer: {
-            Text("لو جرعاتك تبدأ بعد منتصف الليل (مثل الساعة 1 ص)، خلّ بداية اليوم 3 أو 6 ص عشان تنحسب مع اليوم اللي قبلها.")
+            Text("لو جرعاتك تبدأ بعد منتصف الليل (مثل الساعة 1 صباحاً)، خلّ بداية اليوم 3 أو 6 صباحاً عشان تنحسب مع اليوم اللي قبلها.")
         }
     }
 
@@ -166,7 +175,12 @@ struct SettingsView: View {
 
             Toggle("تذكير تأكيد نهاية اليوم", isOn: $settingsStore.value.endOfDayReminder)
             if settingsStore.value.endOfDayReminder {
-                DatePicker("وقت التذكير", selection: eodDate, displayedComponents: .hourAndMinute)
+                HStack {
+                    Text("وقت التذكير")
+                    Spacer()
+                    TimeOfDayPicker(hour: $settingsStore.value.endOfDayHour,
+                                    minute: $settingsStore.value.endOfDayMinute)
+                }
             }
         } header: {
             Text("التذكيرات والإشعارات")
@@ -293,6 +307,8 @@ struct SettingsView: View {
             }
         } header: {
             Text("عن التطبيق")
+        } footer: {
+            Text(versionLine)
         }
     }
 }
@@ -343,6 +359,7 @@ struct BackupView: View {
             }
             .scrollContentBackground(.hidden)
             .background(ThemedBackground().ignoresSafeArea())
+            .keyboardTools()
             .navigationTitle("نسخة احتياطية")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
@@ -433,7 +450,7 @@ struct DeveloperView: View {
                     VStack(alignment: .leading, spacing: 2) {
                         Text(p.title).font(.subheadline)
                         if let d = p.next {
-                            Text(d.formatted(date: .abbreviated, time: .shortened))
+                            Text(dateTimeText(d))
                                 .font(.caption).foregroundStyle(.secondary)
                         }
                     }

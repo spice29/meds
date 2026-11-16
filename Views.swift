@@ -19,7 +19,7 @@ struct TodayView: View {
                     if !store.meds.isEmpty {
                         Picker("", selection: $showTomorrow) {
                             Text("جرعات اليوم").tag(false)
-                            Text("جرعات يوم غد").tag(true)
+                            Text("جرعات غداً").tag(true)
                         }
                         .pickerStyle(.segmented)
                     }
@@ -88,16 +88,8 @@ struct GreetingHeader: View {
                     Text("\(emoji) " + (name.isEmpty ? hi : "\(hi) يا \(name)"))
                         .font(.title2.bold())
                     Text(DateText.weekday(now)).font(.headline)
-                    ViewThatFits(in: .horizontal) {
-                        HStack(spacing: 6) {
-                            DateChip(text: DateText.gregorian(now))
-                            DateChip(text: DateText.hijri(now, offset: settings.value.hijriOffset))
-                        }
-                        VStack(alignment: .leading, spacing: 6) {
-                            DateChip(text: DateText.gregorian(now))
-                            DateChip(text: DateText.hijri(now, offset: settings.value.hijriOffset))
-                        }
-                    }
+                    DateChip(text: DateText.gregorian(now) + " / "
+                             + DateText.hijri(now, offset: settings.value.hijriOffset))
                 }
                 Spacer(minLength: 0)
                 ProgressRing(done: store.doneToday, total: store.totalToday)
@@ -410,7 +402,7 @@ struct SlotCard: View {
             if skipped {
                 Text("تم التخطي").font(.footnote).foregroundStyle(Color.softText)
             } else if let at = confirmedAt {
-                Text("مؤكدة \(at.formatted(date: .omitted, time: .shortened))")
+                Text("مؤكدة \(timeText(at))")
                     .font(.footnote).foregroundStyle(Color.green)
             }
             if skipped || settings.value.allowUndoConfirm {
@@ -494,7 +486,7 @@ struct DoseRow: View {
         if med.meal != .unspecified { parts.append(med.meal.title) }
         if !med.note.isEmpty { parts.append(med.note) }
         if let t = store.takenDate(med, time) {
-            parts.append("أخذتها \(t.formatted(date: .omitted, time: .shortened))")
+            parts.append("أخذتها \(timeText(t))")
         }
         return parts.joined(separator: " · ")
     }
@@ -598,7 +590,7 @@ struct DayConfirmCard: View {
                         .foregroundStyle(Color.green)
                     VStack(alignment: .leading, spacing: 2) {
                         Text("تم تأكيد إتمام اليوم").font(.headline)
-                        Text("انحفظ في السجل الساعة \(at.formatted(date: .omitted, time: .shortened))")
+                        Text("انحفظ في السجل الساعة \(timeText(at))")
                             .font(.footnote).foregroundStyle(Color.softText)
                     }
                     Spacer()
@@ -654,7 +646,7 @@ struct TomorrowContent: View {
         VStack(spacing: 14) {
             if let first = groups.first {
                 VStack(alignment: .leading, spacing: 8) {
-                    Label("جرعات يوم غد", systemImage: "calendar")
+                    Label("جرعات غداً", systemImage: "calendar")
                         .font(.headline)
                     Text(first.time.label)
                         .font(.system(size: 42, weight: .bold, design: .rounded))
