@@ -8,6 +8,7 @@ struct DayStat: Identifiable {
     let done: Int
     let total: Int?
     let confirmedAt: Date?
+    let prn: Int
 
     var id: Int { offset }
 
@@ -44,7 +45,8 @@ struct HistoryView: View {
             let s = store.summary(daysAgo: i)
             let d = Calendar.current.date(byAdding: .day, value: -i, to: Date()) ?? Date()
             return DayStat(offset: i, date: d, done: s.done, total: s.total,
-                           confirmedAt: store.dayConfirmedDate(daysAgo: i))
+                           confirmedAt: store.dayConfirmedDate(daysAgo: i),
+                           prn: store.prnCount(daysAgo: i))
         }
     }
 
@@ -90,13 +92,13 @@ struct HistoryView: View {
                 VStack(spacing: 12) {
                     VStack(alignment: .leading, spacing: 14) {
                         HStack(spacing: 8) {
-                            StatBox(value: pct.map { "\($0)%" } ?? "—", title: "الالتزام")
-                            StatBox(value: "\(fullDays)", title: "أيام مكتملة")
-                            StatBox(value: "\(confirmedDays)", title: "أيام مؤكدة")
+                            StatBox(value: pct.map { Digits.s("\($0)%") } ?? "—", title: "الالتزام")
+                            StatBox(value: Digits.n(fullDays), title: "أيام مكتملة")
+                            StatBox(value: Digits.n(confirmedDays), title: "أيام مؤكدة")
                         }
 
                         if run > 1 {
-                            Label("\(run) أيام متتالية", systemImage: "flame.fill")
+                            Label(Digits.s("\(run) أيام متتالية · أفضل سلسلة \(store.bestStreak)"), systemImage: "flame.fill")
                                 .font(.subheadline.bold())
                                 .foregroundStyle(Color.orange)
                         }
@@ -120,7 +122,15 @@ struct HistoryView: View {
                     LazyVGrid(columns: [GridItem(.adaptive(minimum: 320), spacing: 12, alignment: .top)],
                               spacing: 12) {
                         ForEach(stats) { s in
-                            HistoryRow(stat: s)
+                            VStack(alignment: .leading, spacing: 4) {
+                                HistoryRow(stat: s)
+                                if s.prn > 0 {
+                                    Label("المسكّن: \(Digits.n(s.prn)) جرعات", systemImage: "cross.vial.fill")
+                                        .font(.caption)
+                                        .foregroundStyle(Color.softText)
+                                        .padding(.horizontal, 6)
+                                }
+                            }
                         }
                     }
                 }
@@ -150,7 +160,7 @@ struct HistoryRow: View {
                 }
                 Spacer()
                 if let t = stat.total {
-                    Text("\(stat.done)/\(t)").monospacedDigit().foregroundStyle(Color.softText)
+                    Text(Digits.s("\(stat.done)/\(t)")).monospacedDigit().foregroundStyle(Color.softText)
                 } else {
                     Text("لا يوجد تسجيل").font(.footnote).foregroundStyle(Color.softText)
                 }

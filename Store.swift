@@ -8,12 +8,56 @@ struct DoseGroup: Identifiable {
 
 struct PRNConfig: Codable, Equatable {
     var name: String = "المسكّن"
+    var form: MedForm = .tablet
+    var dose: Double = 1
     var intervalMinutes: Int = 240
+    var maxPerDay: Int = 0          // 0 = بدون حد
+    var courseDays: Int = 0         // 0 = بدون مدة محددة
+    var startDate: Date? = nil
+    var note: String = ""
+    var askPain: Bool = false
+    var tracksStock: Bool = false
+    var stock: Double = 0
+
+    init() {}
+
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        name = try c.decodeIfPresent(String.self, forKey: .name) ?? "المسكّن"
+        form = try c.decodeIfPresent(MedForm.self, forKey: .form) ?? .tablet
+        dose = try c.decodeIfPresent(Double.self, forKey: .dose) ?? 1
+        intervalMinutes = try c.decodeIfPresent(Int.self, forKey: .intervalMinutes) ?? 240
+        maxPerDay = try c.decodeIfPresent(Int.self, forKey: .maxPerDay) ?? 0
+        courseDays = try c.decodeIfPresent(Int.self, forKey: .courseDays) ?? 0
+        startDate = try c.decodeIfPresent(Date.self, forKey: .startDate)
+        note = try c.decodeIfPresent(String.self, forKey: .note) ?? ""
+        askPain = try c.decodeIfPresent(Bool.self, forKey: .askPain) ?? false
+        tracksStock = try c.decodeIfPresent(Bool.self, forKey: .tracksStock) ?? false
+        stock = try c.decodeIfPresent(Double.self, forKey: .stock) ?? 0
+    }
+
+    var doseText: String { form.text(dose) }
+
+    /// رقم اليوم في مدة الاستخدام (1 = اليوم الأول)
+    var courseDay: Int? {
+        guard courseDays > 0, let s = startDate else { return nil }
+        let cal = Calendar.current
+        let d = cal.dateComponents([.day], from: cal.startOfDay(for: s),
+                                   to: cal.startOfDay(for: Date())).day ?? 0
+        return d + 1
+    }
+
+    var courseEnded: Bool {
+        if let d = courseDay { return d > courseDays }
+        return false
+    }
 }
 
 enum PRNResult {
     case logged
     case tooSoon(minutes: Int)
+    case limitReached
+    case courseEnded
 }
 
 @MainActor
@@ -36,6 +80,8 @@ final class Store: ObservableObject {
     /// مفتاح اليوم -> أوقات أخذ المسكّن (عند الحاجة)
     @Published private(set) var prnLog: [String: [Double]] = [:]
     @Published private(set) var prn = PRNConfig()
+    /// مفتاح اليوم -> (وقت الجرعة -> درجة الألم)
+    @Published private(set) var prnPain: [String: [String: Int]] = [:]
 
     private struct Saved: Codable {
         var meds: [Medication]
@@ -47,6 +93,7 @@ final class Store: ObservableObject {
         var skipped: [String: [Int]]?
         var prnLog: [String: [Double]]?
         var prn: PRNConfig?
+        var prnPain: [String: [String: Int]]?
     }
 
     private let storeKey = "jorati.v2"
@@ -90,6 +137,7 @@ final class Store: ObservableObject {
             skipped = s.skipped ?? [:]
             prnLog = s.prnLog ?? [:]
             prn = s.prn ?? PRNConfig()
+            prnPain = s.prnPain ?? [:]
         } else {
             meds = Self.seed
             persist()
@@ -382,6 +430,11 @@ final class Store: ObservableObject {
         (prnLog[todayKey] ?? []).sorted().map { Date(timeIntervalSince1970: $0) }
     }
 
+    func prnCount(daysAgo i: Int) -> Int {
+        let d = Calendar.current.date(byAdding: .day, value: -i, to: logicalDate()) ?? Date()
+        return prnLog[Self.key(for: d)]?.count ?? 0
+    }
+
     var prnLast: Date? { prnToday.last }
 
     var prnNextAllowed: Date? {
@@ -394,26 +447,60 @@ final class Store: ObservableObject {
         return max(0, Int((n.timeIntervalSinceNow / 60).rounded(.up)))
     }
 
+    var prnLimitReached: Bool {
+        prn.maxPerDay > 0 && prnToday.count >= prn.maxPerDay
+    }
+
     @discardableResult
     func logPrn(force: Bool = false) -> PRNResult {
-        let wait = prnWaitMinutes
-        if wait > 0 && !force { return .tooSoon(minutes: wait) }
+        if !force {
+            if prn.courseEnded { return .courseEnded }
+            if prnLimitReached { return .limitReached }
+            let wait = prnWaitMinutes
+            if wait > 0 { return .tooSoon(minutes: wait) }
+        }
         prnLog[todayKey, default: []].append(Date().timeIntervalSince1970)
+        if prn.tracksStock { prn.stock = max(0, prn.stock - prn.dose) }
         persist()
         refreshPrnReminder()
         return .logged
     }
 
+    func prnPainLevel(_ d: Date) -> Int? {
+        prnPain[todayKey]?[String(Int(d.timeIntervalSince1970))]
+    }
+
+    func setPrnPain(_ d: Date, _ level: Int?) {
+        let k = String(Int(d.timeIntervalSince1970))
+        if let l = level {
+            prnPain[todayKey, default: [:]][k] = l
+        } else {
+            prnPain[todayKey]?[k] = nil
+        }
+        persist()
+    }
+
     func removePrn(_ d: Date) {
         let t = d.timeIntervalSince1970
+        let before = prnLog[todayKey]?.count ?? 0
         prnLog[todayKey]?.removeAll { abs($0 - t) < 0.5 }
+        let after = prnLog[todayKey]?.count ?? 0
+        if after < before && prn.tracksStock { prn.stock += prn.dose }
+        prnPain[todayKey]?[String(Int(t))] = nil
         persist()
         refreshPrnReminder()
     }
 
-    func setPrnName(_ s: String) {
-        prn.name = s
+    func updatePrn(_ c: PRNConfig) {
+        var n = c
+        if n.courseDays > 0 {
+            if n.startDate == nil { n.startDate = Calendar.current.startOfDay(for: Date()) }
+        } else {
+            n.startDate = nil
+        }
+        prn = n
         persist()
+        refreshPrnReminder()
     }
 
     func setPrnInterval(_ m: Int) {
@@ -431,12 +518,98 @@ final class Store: ObservableObject {
         }
     }
 
+    // MARK: - السلسلة والتقرير
+
+    /// عدد الأيام المتتالية المكتملة (اليوم الحالي ما يكسر السلسلة لو ما خلص)
+    var currentStreak: Int {
+        var n = 0
+        for i in 0..<60 {
+            let s = summary(daysAgo: i)
+            if let t = s.total, s.done >= t { n += 1 }
+            else if i == 0 { continue }
+            else { break }
+        }
+        return n
+    }
+
+    var bestStreak: Int {
+        var best = 0
+        var run = 0
+        for i in stride(from: 59, through: 0, by: -1) {
+            let s = summary(daysAgo: i)
+            if let t = s.total, s.done >= t {
+                run += 1
+                best = max(best, run)
+            } else if i != 0 {
+                run = 0
+            }
+        }
+        return best
+    }
+
+    /// ملخص نصي تشاركه مع الطبيب
+    func doctorReport() -> String {
+        let off = SettingsStore.shared.value.hijriOffset
+        let now = Date()
+        var lines: [String] = []
+        lines.append("ملخص الأدوية - جرعتي")
+        lines.append("التاريخ: \(DateText.gregorian(now)) / \(DateText.hijri(now, offset: off))")
+        lines.append("")
+        lines.append("الأدوية الحالية:")
+        for m in meds {
+            var l = "• \(m.name) — \(m.doseText) — \(m.frequencyText)"
+            if !m.times.isEmpty {
+                l += " (" + m.sortedSlots.map { $0.label }.joined(separator: "، ") + ")"
+            }
+            if m.meal != .unspecified { l += " — \(m.meal.title)" }
+            if m.paused { l += " — موقوف مؤقتاً" }
+            lines.append(l)
+        }
+
+        var done = 0
+        var total = 0
+        var full = 0
+        var confirmed = 0
+        for i in 0..<14 {
+            let sm = summary(daysAgo: i)
+            if dayConfirmedDate(daysAgo: i) != nil { confirmed += 1 }
+            guard let t = sm.total else { continue }
+            if i == 0 && sm.done < t { continue }
+            total += t
+            done += min(sm.done, t)
+            if sm.done >= t { full += 1 }
+        }
+        let pct = total > 0 ? Int((Double(done) / Double(total) * 100).rounded()) : 0
+        lines.append("")
+        lines.append("الالتزام آخر 14 يوم: \(Digits.n(pct))% · أيام مكتملة \(Digits.n(full)) · أيام مؤكدة \(Digits.n(confirmed))")
+
+        var prnLines: [String] = []
+        var prnTotal = 0
+        for i in 0..<14 {
+            let c = prnCount(daysAgo: i)
+            if c > 0 {
+                let d = Calendar.current.date(byAdding: .day, value: -i, to: logicalDate()) ?? now
+                prnTotal += c
+                prnLines.append("  - \(DateText.gregorian(d)): \(Digits.n(c)) جرعات")
+            }
+        }
+        lines.append("")
+        lines.append("\(prn.name) (\(prn.doseText) كل \(Digits.n(prn.intervalMinutes / 60)) ساعات):")
+        if prnLines.isEmpty {
+            lines.append("  لا يوجد استخدام آخر 14 يوم")
+        } else {
+            lines.append("  المجموع آخر 14 يوم: \(Digits.n(prnTotal)) جرعة")
+            lines.append(contentsOf: prnLines)
+        }
+        return lines.joined(separator: "\n")
+    }
+
     // MARK: - نسخة احتياطية
 
     private func makeSaved() -> Saved {
         Saved(meds: meds, log: log, totals: totals, confirms: confirms,
               dayConfirmed: dayConfirmed, takenAt: takenAt, skipped: skipped,
-              prnLog: prnLog, prn: prn)
+              prnLog: prnLog, prn: prn, prnPain: prnPain)
     }
 
     func exportBackup() -> String {
@@ -460,6 +633,7 @@ final class Store: ObservableObject {
         skipped = s.skipped ?? [:]
         prnLog = s.prnLog ?? [:]
         prn = s.prn ?? PRNConfig()
+        prnPain = s.prnPain ?? [:]
         persist()
         NotificationManager.shared.reschedule(activeMeds)
         refreshEndOfDay()
@@ -483,6 +657,7 @@ final class Store: ObservableObject {
         prune(&takenAt)
         prune(&skipped)
         prune(&prnLog)
+        prune(&prnPain)
         if let data = try? JSONEncoder().encode(makeSaved()) {
             UserDefaults.standard.set(data, forKey: storeKey)
         }

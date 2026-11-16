@@ -75,6 +75,7 @@ final class NotificationManager: NSObject, UNUserNotificationCenterDelegate {
 
     func reschedule(_ meds: [Medication]) {
         let s = AppSettings.load()
+        Digits.arabic = s.arabicDigits
         var groups: [DoseTime: [Medication]] = [:]
         for m in meds {
             for t in m.times { groups[t, default: []].append(m) }

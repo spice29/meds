@@ -4,7 +4,7 @@ import UIKit
 // MARK: - أدوات مساعدة
 
 func fmt(_ v: Double) -> String {
-    v == v.rounded() ? String(Int(v)) : String(format: "%.1f", v)
+    Digits.s(v == v.rounded() ? String(Int(v)) : String(format: "%.1f", v))
 }
 
 func minutesNow() -> Int {
@@ -72,7 +72,7 @@ enum MedForm: String, CaseIterable, Codable, Identifiable {
         let w = Int(q.rounded(.down))
         let half = q - Double(w) >= 0.5
         if w == 0 { return "نصف \(one)" }
-        let base = w == 1 ? one : (w == 2 ? two : (w <= 10 ? "\(w) \(few)" : "\(w) \(one)"))
+        let base = w == 1 ? one : (w == 2 ? two : (w <= 10 ? "\(Digits.n(w)) \(few)" : "\(Digits.n(w)) \(one)"))
         return half ? "\(base) ونصف" : base
     }
 }
@@ -140,7 +140,7 @@ struct DoseTime: Codable, Hashable, Comparable, Identifiable {
 
     var label: String {
         let h = hour % 12 == 0 ? 12 : hour % 12
-        return String(format: "%d:%02d", h, minute) + (hour < 12 ? " ص" : " م")
+        return Digits.s(String(format: "%d:%02d", h, minute)) + (hour < 12 ? " ص" : " م")
     }
 
     var period: Period {
@@ -193,7 +193,7 @@ struct Medication: Identifiable, Codable, Hashable {
         case 0: return "بدون مواعيد"
         case 1: return "مرة يومياً"
         case 2: return "مرتين يومياً"
-        default: return "\(times.count) مرات يومياً"
+        default: return "\(Digits.n(times.count)) مرات يومياً"
         }
     }
 

@@ -8,10 +8,22 @@ struct CabinetView: View {
     @EnvironmentObject var settings: SettingsStore
     @State private var editing: Medication?
     @State private var deleting: Medication?
+    @State private var query = ""
+
+    private var filtered: [Medication] {
+        query.isEmpty ? store.meds : store.meds.filter { $0.name.localizedCaseInsensitiveContains(query) }
+    }
 
     var body: some View {
         NavigationStack {
             List {
+                if !store.meds.isEmpty {
+                    Text("عدد الأدوية \(Digits.n(store.meds.count)) · فعّالة اليوم \(Digits.n(store.activeMeds.count))")
+                        .font(.footnote)
+                        .foregroundStyle(Color.softText)
+                        .listRowBackground(Color.clear)
+                        .listRowSeparator(.hidden)
+                }
                 if store.meds.isEmpty {
                     Text("الخزانة فاضية، اضغط + لإضافة دواء")
                         .foregroundStyle(Color.softText)
@@ -21,7 +33,7 @@ struct CabinetView: View {
                         .listRowSeparator(.hidden)
                 }
 
-                ForEach(store.meds) { med in
+                ForEach(filtered) { med in
                     CabinetCard(med: med,
                                 onEdit: { editing = med },
                                 onPause: { store.setPaused(med.id, !med.paused) },
@@ -57,6 +69,7 @@ struct CabinetView: View {
             .scrollContentBackground(.hidden)
             .background(ThemedBackground().ignoresSafeArea())
             .navigationTitle("خزانة الأدوية")
+            .searchable(text: $query, prompt: "ابحث عن دواء")
             .toolbar {
                 // في الواجهة العربية (RTL) هذا المكان هو أعلى اليمين
                 ToolbarItem(placement: .navigationBarLeading) {
@@ -148,7 +161,7 @@ struct CabinetCard: View {
                     badge("موقوف مؤقتاً", Color.gray)
                 }
                 if let d = med.courseDaysLeft {
-                    badge(d == 0 ? "انتهت المدة" : "باقي \(d) يوم", Color.orange)
+                    badge(d == 0 ? "انتهت المدة" : "باقي \(Digits.n(d)) يوم", Color.orange)
                 }
             }
 
@@ -176,7 +189,7 @@ struct CabinetCard: View {
 
     private var stockLine: String {
         var s = "المتوفر: \(med.stockText)"
-        if let d = med.daysLeft { s += " · يكفي حوالي \(d) يوم" }
+        if let d = med.daysLeft { s += " · يكفي حوالي \(Digits.n(d)) يوم" }
         return s
     }
 }

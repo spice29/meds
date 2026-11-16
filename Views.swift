@@ -1,15 +1,6 @@
 import SwiftUI
 import UIKit
 
-func durationText(_ m: Int) -> String {
-    if m < 1 { return "أقل من دقيقة" }
-    let h = m / 60
-    let r = m % 60
-    if h == 0 { return "\(r) دقيقة" }
-    if r == 0 { return "\(h) ساعة" }
-    return "\(h) س و\(r) د"
-}
-
 let arabicLocale = Locale(identifier: "ar_SA@calendar=gregorian")
 
 // MARK: - تبويب اليوم
@@ -17,6 +8,7 @@ let arabicLocale = Locale(identifier: "ar_SA@calendar=gregorian")
 struct TodayView: View {
     @EnvironmentObject var store: Store
     @State private var showTomorrow = false
+    @State private var showConfetti = false
 
     var body: some View {
         NavigationStack {
@@ -26,8 +18,8 @@ struct TodayView: View {
 
                     if !store.meds.isEmpty {
                         Picker("", selection: $showTomorrow) {
-                            Text("اليوم").tag(false)
-                            Text("غداً").tag(true)
+                            Text("جرعات اليوم").tag(false)
+                            Text("جرعات يوم غد").tag(true)
                         }
                         .pickerStyle(.segmented)
                     }
@@ -39,6 +31,8 @@ struct TodayView: View {
                     } else {
                         TodayContent(showTomorrow: $showTomorrow)
                     }
+
+                    Color.clear.frame(height: 12)
                 }
                 .padding()
                 .frame(maxWidth: 900)
@@ -46,13 +40,33 @@ struct TodayView: View {
             }
             .background(ThemedBackground().ignoresSafeArea())
             .toolbar(.hidden, for: .navigationBar)
-            // بعد تأكيد اليوم تنتقل الصفحة لجدول الغد
+            .overlay {
+                if showConfetti {
+                    ConfettiView().ignoresSafeArea()
+                }
+            }
+            // بعد تأكيد اليوم تنتقل الصفحة لجدول الغد مع احتفال خفيف
             .onChange(of: store.isDayConfirmed) { confirmed in
                 if confirmed {
                     withAnimation(.easeInOut(duration: 0.3)) { showTomorrow = true }
+                    showConfetti = true
+                    DispatchQueue.main.asyncAfter(deadline: .now() + 3.4) { showConfetti = false }
                 }
             }
         }
+    }
+}
+
+struct DateChip: View {
+    @Environment(\.accent) private var accent
+    let text: String
+
+    var body: some View {
+        Text(text)
+            .font(.footnote.weight(.semibold))
+            .padding(.horizontal, 10).padding(.vertical, 4)
+            .background(accent.opacity(0.14), in: Capsule())
+            .foregroundStyle(accent)
     }
 }
 
@@ -61,21 +75,46 @@ struct GreetingHeader: View {
     @EnvironmentObject var settings: SettingsStore
 
     var body: some View {
-        let hour = Calendar.current.component(.hour, from: Date())
+        let now = Date()
+        let hour = Calendar.current.component(.hour, from: now)
         let name = settings.value.userName.trimmingCharacters(in: .whitespaces)
         let hi = hour < 12 ? "صباح الخير" : "مساء الخير"
+        let emoji = hour < 12 ? "🌅" : (hour < 18 ? "☀️" : "🌙")
+        let streak = store.currentStreak
 
-        HStack(spacing: 12) {
-            VStack(alignment: .leading, spacing: 2) {
-                Text(name.isEmpty ? hi : "\(hi) يا \(name)")
-                    .font(.title2.bold())
-                Text(Date.now, format: .dateTime.weekday(.wide).day().month(.wide))
-                    .environment(\.locale, arabicLocale)
-                    .font(.subheadline)
+        VStack(alignment: .leading, spacing: 8) {
+            HStack(alignment: .top, spacing: 12) {
+                VStack(alignment: .leading, spacing: 6) {
+                    Text("\(emoji) " + (name.isEmpty ? hi : "\(hi) يا \(name)"))
+                        .font(.title2.bold())
+                    Text(DateText.weekday(now)).font(.headline)
+                    ViewThatFits(in: .horizontal) {
+                        HStack(spacing: 6) {
+                            DateChip(text: DateText.gregorian(now))
+                            DateChip(text: DateText.hijri(now, offset: settings.value.hijriOffset))
+                        }
+                        VStack(alignment: .leading, spacing: 6) {
+                            DateChip(text: DateText.gregorian(now))
+                            DateChip(text: DateText.hijri(now, offset: settings.value.hijriOffset))
+                        }
+                    }
+                }
+                Spacer(minLength: 0)
+                ProgressRing(done: store.doneToday, total: store.totalToday)
+            }
+
+            HStack(spacing: 8) {
+                if streak > 1 {
+                    Label(Digits.s("\(streak) أيام متتالية"), systemImage: "flame.fill")
+                        .font(.caption.bold())
+                        .padding(.horizontal, 10).padding(.vertical, 4)
+                        .background(Color.orange.opacity(0.15), in: Capsule())
+                        .foregroundStyle(Color.orange)
+                }
+                Text(Phrases.today())
+                    .font(.footnote)
                     .foregroundStyle(Color.softText)
             }
-            Spacer()
-            ProgressRing(done: store.doneToday, total: store.totalToday)
         }
     }
 }
@@ -95,7 +134,7 @@ struct ProgressRing: View {
                         style: StrokeStyle(lineWidth: 8, lineCap: .round))
                 .rotationEffect(.degrees(-90))
                 .animation(.easeOut(duration: 0.5), value: p)
-            Text("\(done)/\(total)")
+            Text(Digits.s("\(done)/\(total)"))
                 .font(.footnote.bold())
                 .monospacedDigit()
         }
@@ -196,8 +235,8 @@ struct HeroCard: View {
                 }
 
                 Text(late
-                     ? "\(g.time.period.title) · وقتها \(g.time.label) · \(g.meds.count) أدوية"
-                     : "\(g.time.period.title) · بعد \(durationText(store.minutesUntil(g.time))) · \(g.meds.count) أدوية")
+                     ? "\(g.time.period.title) · وقتها \(g.time.label) · \(Digits.n(g.meds.count)) أدوية"
+                     : "\(g.time.period.title) · بعد \(durationText(store.minutesUntil(g.time))) · \(Digits.n(g.meds.count)) أدوية")
                     .font(.subheadline)
                     .opacity(0.9)
 
@@ -222,7 +261,7 @@ struct HeroCard: View {
                         }
                     } label: {
                         Text(allTaken ? "تأكيد أخذ الجرعات"
-                             : (missed ? "خذها الآن (\(pending))" : "أخذتها كلها (\(pending))"))
+                             : (missed ? "خذها الآن (\(Digits.n(pending)))" : "أخذتها كلها (\(Digits.n(pending)))"))
                             .font(.headline)
                             .frame(maxWidth: .infinity)
                             .padding(.vertical, 14)
@@ -393,7 +432,7 @@ struct SlotCard: View {
                 Text(p.title).font(.headline)
                 StatusTag(group: group, allDone: allDone)
                 Spacer()
-                Text("\(doneCount)/\(group.meds.count)")
+                Text(Digits.s("\(doneCount)/\(group.meds.count)"))
                     .monospacedDigit()
                     .foregroundStyle(Color.softText)
             }
@@ -443,9 +482,12 @@ struct DoseRow: View {
     @EnvironmentObject var store: Store
     @EnvironmentObject var settings: SettingsStore
     @Environment(\.accent) private var accent
+    @Environment(\.dynamicTypeSize) private var typeSize
     let med: Medication
     let time: DoseTime
     let locked: Bool
+
+    private var taken: Bool { store.isTaken(med, time) }
 
     private var infoLine: String {
         var parts: [String] = []
@@ -457,9 +499,47 @@ struct DoseRow: View {
         return parts.joined(separator: " · ")
     }
 
-    var body: some View {
-        let taken = store.isTaken(med, time)
+    private var bar: some View {
+        RoundedRectangle(cornerRadius: 3)
+            .fill(med.color)
+            .frame(width: 5, height: 42)
+    }
 
+    private var textBlock: some View {
+        VStack(alignment: .leading, spacing: 3) {
+            Text(med.name)
+                .font(.body.weight(.semibold))
+                .strikethrough(taken)
+                .opacity(taken ? 0.55 : 1)
+            if !infoLine.isEmpty {
+                Text(infoLine).font(.caption).foregroundStyle(Color.softText)
+            }
+        }
+    }
+
+    private var chip: some View {
+        Text(med.doseText)
+            .font(.subheadline.bold())
+            .padding(.horizontal, 10).padding(.vertical, 5)
+            .background(accent.opacity(0.14), in: Capsule())
+            .foregroundStyle(accent)
+    }
+
+    private var check: some View {
+        HStack(spacing: 6) {
+            Image(systemName: taken ? "checkmark.circle.fill" : "circle")
+                .font(.title2)
+                .foregroundStyle(taken ? Color.green : time.period.color)
+                .scaleEffect(taken ? 1.08 : 1.0)
+            if locked {
+                Image(systemName: "lock.fill")
+                    .font(.footnote)
+                    .foregroundStyle(Color.softText)
+            }
+        }
+    }
+
+    var body: some View {
         Button {
             if settings.value.haptics {
                 UIImpactFeedbackGenerator(style: .light).impactOccurred()
@@ -468,38 +548,26 @@ struct DoseRow: View {
                 store.toggle(med, time)
             }
         } label: {
-            HStack(spacing: 12) {
-                RoundedRectangle(cornerRadius: 3)
-                    .fill(med.color)
-                    .frame(width: 5, height: 42)
-
-                VStack(alignment: .leading, spacing: 3) {
-                    Text(med.name)
-                        .font(.body.weight(.semibold))
-                        .strikethrough(taken)
-                        .opacity(taken ? 0.55 : 1)
-                    if !infoLine.isEmpty {
-                        Text(infoLine).font(.caption).foregroundStyle(Color.softText)
+            Group {
+                // مع الخط الكبير ننقل شارة الجرعة تحت الاسم عشان ما تتزاحم العناصر
+                if typeSize >= .xxLarge {
+                    VStack(alignment: .leading, spacing: 8) {
+                        HStack(spacing: 12) {
+                            bar
+                            textBlock
+                            Spacer(minLength: 6)
+                            check
+                        }
+                        chip
                     }
-                }
-
-                Spacer(minLength: 6)
-
-                Text(med.doseText)
-                    .font(.subheadline.bold())
-                    .padding(.horizontal, 10).padding(.vertical, 5)
-                    .background(accent.opacity(0.14), in: Capsule())
-                    .foregroundStyle(accent)
-
-                Image(systemName: taken ? "checkmark.circle.fill" : "circle")
-                    .font(.title2)
-                    .foregroundStyle(taken ? Color.green : time.period.color)
-                    .scaleEffect(taken ? 1.08 : 1.0)
-
-                if locked {
-                    Image(systemName: "lock.fill")
-                        .font(.footnote)
-                        .foregroundStyle(Color.softText)
+                } else {
+                    HStack(spacing: 12) {
+                        bar
+                        textBlock
+                        Spacer(minLength: 6)
+                        chip
+                        check
+                    }
                 }
             }
             .padding(.vertical, 6)
@@ -507,117 +575,6 @@ struct DoseRow: View {
         }
         .buttonStyle(.plain)
         .allowsHitTesting(!locked)
-    }
-}
-
-// MARK: - المسكّن (عند الحاجة)
-
-struct PRNCard: View {
-    @EnvironmentObject var store: Store
-    @EnvironmentObject var settings: SettingsStore
-    @Environment(\.accent) private var accent
-    @State private var askForce = false
-    @State private var removing: Date?
-
-    private func tapLog() {
-        switch store.logPrn() {
-        case .logged:
-            if settings.value.haptics {
-                UINotificationFeedbackGenerator().notificationOccurred(.success)
-            }
-        case .tooSoon:
-            askForce = true
-        }
-    }
-
-    var body: some View {
-        let wait = store.prnWaitMinutes
-        let ok = wait == 0
-        let interval = Double(store.prn.intervalMinutes)
-        let last = store.prnLast
-        let progress: Double = {
-            guard let l = last else { return 1 }
-            return min(1, max(0, -l.timeIntervalSinceNow / 60 / interval))
-        }()
-
-        VStack(alignment: .leading, spacing: 10) {
-            HStack(spacing: 8) {
-                Image(systemName: "cross.vial.fill").foregroundStyle(accent)
-                TextField("اسم المسكّن",
-                          text: Binding(get: { store.prn.name },
-                                        set: { store.setPrnName($0) }))
-                    .font(.headline)
-                Spacer()
-                Text("\(store.prnToday.count) اليوم")
-                    .font(.footnote)
-                    .foregroundStyle(Color.softText)
-            }
-
-            Picker("", selection: Binding(get: { store.prn.intervalMinutes },
-                                          set: { store.setPrnInterval($0) })) {
-                ForEach([120, 180, 240, 360, 480], id: \.self) { m in
-                    Text("كل \(m / 60) س").tag(m)
-                }
-            }
-            .pickerStyle(.segmented)
-
-            ProgressView(value: progress)
-                .tint(ok ? Color.green : accent)
-
-            if let l = last {
-                Text("آخر جرعة \(l.formatted(date: .omitted, time: .shortened)) · قبل \(durationText(Int(-l.timeIntervalSinceNow / 60)))")
-                    .font(.footnote)
-                    .foregroundStyle(Color.softText)
-            } else {
-                Text("ما أخذت المسكّن اليوم")
-                    .font(.footnote)
-                    .foregroundStyle(Color.softText)
-            }
-
-            Text(ok ? "تقدر تاخذه الحين" : "المتاح بعد \(durationText(wait))")
-                .font(.subheadline.bold())
-                .foregroundStyle(ok ? Color.green : Color.orange)
-
-            Button { tapLog() } label: {
-                Label("أخذت المسكّن الآن", systemImage: "plus.circle.fill")
-                    .frame(maxWidth: .infinity)
-            }
-            .buttonStyle(.borderedProminent)
-            .tint(ok ? accent : Color.gray)
-
-            LazyVGrid(columns: [GridItem(.adaptive(minimum: 92), spacing: 6)],
-                      alignment: .leading, spacing: 6) {
-                ForEach(store.prnToday, id: \.self) { d in
-                    Button { removing = d } label: {
-                        HStack(spacing: 4) {
-                            Text(d.formatted(date: .omitted, time: .shortened))
-                            Image(systemName: "xmark.circle.fill")
-                        }
-                        .font(.caption.bold())
-                        .padding(.horizontal, 8).padding(.vertical, 4)
-                        .background(accent.opacity(0.14), in: Capsule())
-                        .foregroundStyle(accent)
-                    }
-                    .buttonStyle(.plain)
-                }
-            }
-        }
-        .card()
-        .confirmationDialog("لسه ما مرّت المدة بين الجرعتين",
-                            isPresented: $askForce, titleVisibility: .visible) {
-            Button("سجّلها رغم ذلك", role: .destructive) { store.logPrn(force: true) }
-            Button("إلغاء", role: .cancel) {}
-        } message: {
-            Text("المدة المحددة كل \(store.prn.intervalMinutes / 60) ساعات. تأكد قبل ما تسجّل.")
-        }
-        .confirmationDialog("حذف هذا التسجيل؟",
-                            isPresented: Binding(get: { removing != nil },
-                                                 set: { if !$0 { removing = nil } }),
-                            titleVisibility: .visible,
-                            presenting: removing) { d in
-            Button("حذف", role: .destructive) { store.removePrn(d) }
-            Button("إلغاء", role: .cancel) {}
-        }
     }
 }
 
@@ -659,7 +616,7 @@ struct DayConfirmCard: View {
                 }
                 .buttonStyle(.borderedProminent)
             } else {
-                Label("أكمل كل الجرعات لتأكيد اليوم · المتبقي \(max(total - done, 0))",
+                Label("أكمل كل الجرعات لتأكيد اليوم · المتبقي \(Digits.n(max(total - done, 0)))",
                       systemImage: "lock.fill")
                     .font(.subheadline)
                     .foregroundStyle(Color.softText)
@@ -697,7 +654,7 @@ struct TomorrowContent: View {
         VStack(spacing: 14) {
             if let first = groups.first {
                 VStack(alignment: .leading, spacing: 8) {
-                    Label("جرعات الغد", systemImage: "calendar")
+                    Label("جرعات يوم غد", systemImage: "calendar")
                         .font(.headline)
                     Text(first.time.label)
                         .font(.system(size: 42, weight: .bold, design: .rounded))

@@ -32,6 +32,7 @@ struct SettingsView: View {
                 displaySection
                 dayStartSection
                 remindersSection
+                prnSection
                 soundSection
                 confirmSection
                 privacySection
@@ -103,10 +104,18 @@ struct SettingsView: View {
             }
 
             TextField("اسمك (يظهر في التحية)", text: $settingsStore.value.userName)
+
+            Toggle("الأرقام العربية (١٢٣)", isOn: $settingsStore.value.arabicDigits)
+
+            Picker("التاريخ الهجري", selection: $settingsStore.value.hijriOffset) {
+                Text("يوم أقل").tag(-1)
+                Text("حسب أم القرى").tag(0)
+                Text("يوم أكثر").tag(1)
+            }
         } header: {
             Text("العرض والمظهر")
         } footer: {
-            Text("الليلي التلقائي: داكن من 7 مساءً إلى 6 صباحاً، وفاتح باقي اليوم.")
+            Text("الليلي التلقائي: داكن من 7 مساءً إلى 6 صباحاً. حجم الخط يتغير في كل التطبيق، والشاشات تتمرّر لو كبّرته، والشريط السفلي يظل بحجم ثابت عشان ما يتزاحم.")
         }
     }
 
@@ -163,6 +172,22 @@ struct SettingsView: View {
             Text("التذكيرات والإشعارات")
         } footer: {
             Text("تذكير نهاية اليوم يوصلك فقط لو ما أكّدت إتمام جرعات اليوم.")
+        }
+    }
+
+    // MARK: المسكّن
+
+    private var prnSection: some View {
+        Section {
+            NavigationLink {
+                PRNSettingsView()
+            } label: {
+                Label("إعدادات المسكّن", systemImage: "cross.vial.fill")
+            }
+        } header: {
+            Text("المسكّن (عند الحاجة)")
+        } footer: {
+            Text("غيّر اسم المسكّن ونوعه وعدد الحبات والفاصل بين الجرعات ومدة الاستخدام بالأيام.")
         }
     }
 
@@ -229,6 +254,23 @@ struct SettingsView: View {
     // MARK: البيانات
 
     private var dataSection: some View {
+        Section {
+            Button {
+                showBackup = true
+            } label: {
+                Label("نسخة احتياطية واستعادة", systemImage: "externaldrive.fill.badge.checkmark")
+            }
+            ShareLink(item: store.doctorReport()) {
+                Label("مشاركة ملخص للطبيب", systemImage: "doc.text.fill")
+            }
+        } header: {
+            Text("البيانات")
+        } footer: {
+            Text("الملخص نص فيه أدويتك والتزامك آخر 14 يوم واستخدام المسكّن، ترسله للطبيب لو حبيت.")
+        }
+    }
+
+    private var dataSectionOld: some View {
         Section {
             Button {
                 showBackup = true

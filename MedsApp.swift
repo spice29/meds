@@ -21,7 +21,6 @@ struct JoratiApp: App {
                 .environment(\.layoutDirection, .rightToLeft)
                 .environment(\.accent, settings.value.theme.accent)
                 .tint(settings.value.theme.accent)
-                .dynamicTypeSize(settings.value.fontScale.size)
                 .task {
                     await NotificationManager.shared.requestAuthorization()
                     NotificationManager.shared.reschedule(store.activeMeds)
@@ -124,19 +123,27 @@ struct RootView: View {
     }
 
     var body: some View {
-        Group {
-            switch tab {
-            case .today: TodayView()
-            case .cabinet: CabinetView()
-            case .history: HistoryView()
-            case .settings: SettingsView()
+        ZStack {
+            ThemedBackground().ignoresSafeArea()
+
+            // المحتوى فوق، والشريط السفلي تحته (ما يغطي آخر الصفحة)
+            VStack(spacing: 0) {
+                Group {
+                    switch tab {
+                    case .today: TodayView()
+                    case .cabinet: CabinetView()
+                    case .history: HistoryView()
+                    case .settings: SettingsView()
+                    }
+                }
+                .id(tab)
+                .transition(.opacity.combined(with: .scale(scale: 0.985)))
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+                .dynamicTypeSize(settings.value.fontScale.size)
+
+                FloatingTabBar(selection: $tab)
+                    .dynamicTypeSize(.large)
             }
-        }
-        .id(tab)
-        .transition(.opacity.combined(with: .scale(scale: 0.985)))
-        .frame(maxWidth: .infinity, maxHeight: .infinity)
-        .safeAreaInset(edge: .bottom, spacing: 0) {
-            FloatingTabBar(selection: $tab)
         }
         .preferredColorScheme(settings.value.appearance.scheme(at: Date()))
         .overlay {

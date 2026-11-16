@@ -45,8 +45,8 @@ enum FontScale: String, CaseIterable, Codable, Identifiable {
         switch self {
         case .small: return .small
         case .normal: return .large
-        case .large: return .xxxLarge
-        case .xlarge: return .accessibility2
+        case .large: return .xLarge
+        case .xlarge: return .xxLarge
         }
     }
 }
@@ -103,6 +103,8 @@ struct AppSettings: Codable, Equatable {
     var fontScale: FontScale = .normal
     var userName: String = ""
     var dayStartHour: Int = 0
+    var arabicDigits: Bool = true
+    var hijriOffset: Int = 0
 
     var remindersEnabled = true
     var soundEnabled = true
@@ -128,6 +130,8 @@ struct AppSettings: Codable, Equatable {
         fontScale = try c.decodeIfPresent(FontScale.self, forKey: .fontScale) ?? .normal
         userName = try c.decodeIfPresent(String.self, forKey: .userName) ?? ""
         dayStartHour = try c.decodeIfPresent(Int.self, forKey: .dayStartHour) ?? 0
+        arabicDigits = try c.decodeIfPresent(Bool.self, forKey: .arabicDigits) ?? true
+        hijriOffset = try c.decodeIfPresent(Int.self, forKey: .hijriOffset) ?? 0
         remindersEnabled = try c.decodeIfPresent(Bool.self, forKey: .remindersEnabled) ?? true
         soundEnabled = try c.decodeIfPresent(Bool.self, forKey: .soundEnabled) ?? true
         sound = try c.decodeIfPresent(NotifSound.self, forKey: .sound) ?? .chime
@@ -167,6 +171,7 @@ final class SettingsStore: ObservableObject {
     @Published var value: AppSettings {
         didSet {
             value.save()
+            Digits.arabic = value.arabicDigits
             NotificationManager.shared.reschedule(Store.shared.activeMeds)
             Store.shared.refreshEndOfDay()
         }
@@ -174,5 +179,6 @@ final class SettingsStore: ObservableObject {
 
     private init() {
         value = AppSettings.load()
+        Digits.arabic = value.arabicDigits
     }
 }
