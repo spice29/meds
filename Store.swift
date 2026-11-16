@@ -6,6 +6,16 @@ struct DoseGroup: Identifiable {
     var id: Int { time.id }
 }
 
+struct PRNConfig: Codable, Equatable {
+    var name: String = "المسكّن"
+    var intervalMinutes: Int = 240
+}
+
+enum PRNResult {
+    case logged
+    case tooSoon(minutes: Int)
+}
+
 @MainActor
 final class Store: ObservableObject {
     static let shared = Store()
@@ -19,6 +29,13 @@ final class Store: ObservableObject {
     @Published private(set) var confirms: [String: [String: Double]] = [:]
     /// مفتاح اليوم -> لحظة تأكيد إتمام اليوم
     @Published private(set) var dayConfirmed: [String: Double] = [:]
+    /// مفتاح اليوم -> (جرعة -> وقت الأخذ الفعلي)
+    @Published private(set) var takenAt: [String: [String: Double]] = [:]
+    /// مفتاح اليوم -> الأوقات المتخطّاة
+    @Published private(set) var skipped: [String: [Int]] = [:]
+    /// مفتاح اليوم -> أوقات أخذ المسكّن (عند الحاجة)
+    @Published private(set) var prnLog: [String: [Double]] = [:]
+    @Published private(set) var prn = PRNConfig()
 
     private struct Saved: Codable {
         var meds: [Medication]
@@ -26,6 +43,10 @@ final class Store: ObservableObject {
         var totals: [String: Int]
         var confirms: [String: [String: Double]]?
         var dayConfirmed: [String: Double]?
+        var takenAt: [String: [String: Double]]?
+        var skipped: [String: [Int]]?
+        var prnLog: [String: [Double]]?
+        var prn: PRNConfig?
     }
 
     private let storeKey = "jorati.v2"
@@ -39,7 +60,23 @@ final class Store: ObservableObject {
     }()
 
     private static func key(for date: Date) -> String { dayFormatter.string(from: date) }
-    private var todayKey: String { Self.key(for: Date()) }
+
+    // MARK: - اليوم المنطقي (يبدأ حسب إعداد "بداية اليوم")
+
+    private var dayStartMinutes: Int { SettingsStore.shared.value.dayStartHour * 60 }
+
+    private func logicalDate(_ d: Date = Date()) -> Date {
+        Calendar.current.date(byAdding: .minute, value: -dayStartMinutes, to: d) ?? d
+    }
+
+    private var todayKey: String { Self.key(for: logicalDate()) }
+
+    /// ترتيب الوقت داخل اليوم المنطقي (0 = بداية اليوم)
+    func lm(_ minutes: Int) -> Int {
+        (((minutes - dayStartMinutes) % 1440) + 1440) % 1440
+    }
+
+    var nowLM: Int { lm(minutesNow()) }
 
     private init() {
         if let data = UserDefaults.standard.data(forKey: storeKey),
@@ -49,20 +86,42 @@ final class Store: ObservableObject {
             totals = s.totals
             confirms = s.confirms ?? [:]
             dayConfirmed = s.dayConfirmed ?? [:]
+            takenAt = s.takenAt ?? [:]
+            skipped = s.skipped ?? [:]
+            prnLog = s.prnLog ?? [:]
+            prn = s.prn ?? PRNConfig()
         } else {
             meds = Self.seed
             persist()
         }
     }
 
-    // MARK: - القراءة
+    // MARK: - الجدول
 
-    var schedule: [DoseGroup] {
+    var activeMeds: [Medication] {
+        let d = logicalDate()
+        return meds.filter { $0.isActive(on: d) }
+    }
+
+    private func makeGroups(_ list: [Medication]) -> [DoseGroup] {
         var dict: [DoseTime: [Medication]] = [:]
-        for m in meds {
+        for m in list {
             for t in m.times { dict[t, default: []].append(m) }
         }
-        return dict.keys.sorted().map { DoseGroup(time: $0, meds: dict[$0] ?? []) }
+        let keys = dict.keys.sorted { lm($0.minutes) < lm($1.minutes) }
+        return keys.map { DoseGroup(time: $0, meds: dict[$0] ?? []) }
+    }
+
+    var schedule: [DoseGroup] { makeGroups(activeMeds) }
+
+    var tomorrowSchedule: [DoseGroup] {
+        let tmr = Calendar.current.date(byAdding: .day, value: 1, to: logicalDate()) ?? Date()
+        return makeGroups(meds.filter { $0.isActive(on: tmr) })
+    }
+
+    /// بعد كم دقيقة تبدأ جرعة معيّنة غداً
+    func minutesUntilTomorrow(_ t: DoseTime) -> Int {
+        (1440 - nowLM) + lm(t.minutes)
     }
 
     private func key(_ med: Medication, _ time: DoseTime) -> String {
@@ -73,7 +132,12 @@ final class Store: ObservableObject {
         log[todayKey]?.contains(key(med, time)) ?? false
     }
 
-    var totalToday: Int { meds.reduce(0) { $0 + $1.times.count } }
+    func takenDate(_ med: Medication, _ time: DoseTime) -> Date? {
+        if let t = takenAt[todayKey]?[key(med, time)] { return Date(timeIntervalSince1970: t) }
+        return nil
+    }
+
+    var totalToday: Int { activeMeds.reduce(0) { $0 + $1.times.count } }
 
     var doneToday: Int {
         var n = 0
@@ -83,32 +147,27 @@ final class Store: ObservableObject {
         return n
     }
 
-    var lowStockMeds: [Medication] { meds.filter { $0.isLow } }
+    var lowStockMeds: [Medication] { meds.filter { !$0.paused && $0.isLow } }
 
-    /// أول جرعة قادمة لسه ما انأخذت (أو متأخرة أقل من ساعة)
-    var nextPendingTimeId: Int? {
-        let now = minutesNow()
-        for g in schedule {
-            let pending = g.meds.contains { !isTaken($0, g.time) }
-            if pending && g.time.minutes + 60 >= now { return g.id }
-        }
-        return nil
+    func isLate(_ t: DoseTime) -> Bool { lm(t.minutes) <= nowLM }
+    func isMissed(_ t: DoseTime) -> Bool { lm(t.minutes) + 45 < nowLM }
+    func minutesUntil(_ t: DoseTime) -> Int { lm(t.minutes) - nowLM }
+
+    /// أول وقت لسه ما انحسم (ما انأكد ولا انتخطى)
+    var heroGroup: DoseGroup? {
+        schedule.first { g in !isSlotConfirmed(g.id) && !isSkipped(g.id) }
     }
 
-    /// الجرعة القادمة ومتى (بالدقائق)
-    var nextPending: (label: String, inMinutes: Int)? {
-        let now = minutesNow()
+    var nextPendingTimeId: Int? {
         for g in schedule {
             let pending = g.meds.contains { !isTaken($0, g.time) }
-            if pending && g.time.minutes >= now {
-                return (g.time.label, g.time.minutes - now)
-            }
+            if pending && !isSkipped(g.id) && lm(g.time.minutes) + 60 >= nowLM { return g.id }
         }
         return nil
     }
 
     func summary(daysAgo i: Int) -> (done: Int, total: Int?) {
-        let d = Calendar.current.date(byAdding: .day, value: -i, to: Date()) ?? Date()
+        let d = Calendar.current.date(byAdding: .day, value: -i, to: logicalDate()) ?? Date()
         let k = Self.key(for: d)
         let done = i == 0 ? doneToday : (log[k]?.count ?? 0)
         let total = i == 0 ? totalToday : totals[k]
@@ -116,18 +175,18 @@ final class Store: ObservableObject {
     }
 
     func dayConfirmedDate(daysAgo i: Int) -> Date? {
-        let d = Calendar.current.date(byAdding: .day, value: -i, to: Date()) ?? Date()
+        let d = Calendar.current.date(byAdding: .day, value: -i, to: logicalDate()) ?? Date()
         if let t = dayConfirmed[Self.key(for: d)] { return Date(timeIntervalSince1970: t) }
         return nil
     }
 
-    /// يُستدعى كل دقيقة، عشان الشاشة تتحدث
     func refresh() { objectWillChange.send() }
 
-    /// يُستدعى لما يفتح التطبيق
     func appBecameActive() {
         refresh()
         refreshEndOfDay()
+        NotificationManager.shared.reschedule(activeMeds)
+        refreshPrnReminder()
     }
 
     func refreshEndOfDay() {
@@ -150,7 +209,8 @@ final class Store: ObservableObject {
 
     var isDayConfirmed: Bool { dayConfirmDate != nil }
 
-    /// هل الجرعات مقفلة (بعد التأكيد)؟
+    func isSkipped(_ timeId: Int) -> Bool { skipped[todayKey]?.contains(timeId) ?? false }
+
     func isLocked(_ timeId: Int) -> Bool {
         guard SettingsStore.shared.value.lockConfirmed else { return false }
         return isDayConfirmed || isSlotConfirmed(timeId)
@@ -158,6 +218,12 @@ final class Store: ObservableObject {
 
     func isSlotComplete(_ g: DoseGroup) -> Bool {
         g.meds.allSatisfy { isTaken($0, g.time) }
+    }
+
+    /// تقدر تأكد اليوم لما كل وقت يكون مكتمل أو متخطّى
+    var canConfirmDay: Bool {
+        guard totalToday > 0 else { return false }
+        return schedule.allSatisfy { isSlotComplete($0) || isSkipped($0.id) }
     }
 
     func confirmSlot(_ timeId: Int) {
@@ -173,10 +239,24 @@ final class Store: ObservableObject {
         refreshEndOfDay()
     }
 
+    func skipSlot(_ timeId: Int) {
+        var a = skipped[todayKey] ?? []
+        if !a.contains(timeId) { a.append(timeId) }
+        skipped[todayKey] = a
+        persist()
+    }
+
+    func unskipSlot(_ timeId: Int) {
+        skipped[todayKey]?.removeAll { $0 == timeId }
+        dayConfirmed[todayKey] = nil
+        persist()
+        refreshEndOfDay()
+    }
+
     func confirmDay() {
-        guard totalToday > 0, doneToday >= totalToday else { return }
+        guard canConfirmDay else { return }
         let now = Date().timeIntervalSince1970
-        for g in schedule where !isSlotConfirmed(g.id) {
+        for g in schedule where !isSlotConfirmed(g.id) && !isSkipped(g.id) {
             confirms[todayKey, default: [:]][String(g.id)] = now
         }
         dayConfirmed[todayKey] = now
@@ -184,7 +264,6 @@ final class Store: ObservableObject {
         refreshEndOfDay()
     }
 
-    /// من زر "تأكيد اليوم" في الإشعار
     func confirmDayIfComplete() { confirmDay() }
 
     func undoConfirmDay() {
@@ -193,41 +272,54 @@ final class Store: ObservableObject {
         refreshEndOfDay()
     }
 
-    // MARK: - التعديل
+    // MARK: - أخذ الجرعات
 
     func toggle(_ med: Medication, _ time: DoseTime) {
-        guard !isLocked(time.id) else { return }
+        guard !isLocked(time.id), !isSkipped(time.id) else { return }
         guard let i = meds.firstIndex(where: { $0.id == med.id }) else { return }
         let k = key(med, time)
         var s = log[todayKey] ?? []
         if s.contains(k) {
             s.remove(k)
+            takenAt[todayKey]?[k] = nil
             if meds[i].tracksStock { meds[i].stock += meds[i].dose }
-            // لو التأكيد مفتوح (القفل مطفي) وشلت علامة، يسقط التأكيد
             confirms[todayKey]?[String(time.id)] = nil
         } else {
             s.insert(k)
+            takenAt[todayKey, default: [:]][k] = Date().timeIntervalSince1970
             consume(i)
         }
         log[todayKey] = s
-        if doneToday < totalToday { dayConfirmed[todayKey] = nil }
+        if !canConfirmDay { dayConfirmed[todayKey] = nil }
         persist()
+    }
+
+    /// زر "أخذتها كلها" في البطاقة الرئيسية
+    func takeAll(_ timeId: Int) {
+        markTaken(timeId: timeId, confirm: false)
     }
 
     /// زر "أخذتها" في إشعار الجرعة: يعلّم كل أدوية الوقت ويؤكده
     func markDosesTaken(timeId: Int) {
         if isSlotConfirmed(timeId) { return }
+        markTaken(timeId: timeId, confirm: true)
+    }
+
+    private func markTaken(timeId: Int, confirm: Bool) {
         var s = log[todayKey] ?? []
+        let now = Date().timeIntervalSince1970
         for i in meds.indices {
-            guard let t = meds[i].times.first(where: { $0.id == timeId }) else { continue }
+            guard meds[i].isActive(on: logicalDate()),
+                  let t = meds[i].times.first(where: { $0.id == timeId }) else { continue }
             let k = key(meds[i], t)
             if !s.contains(k) {
                 s.insert(k)
+                takenAt[todayKey, default: [:]][k] = now
                 consume(i)
             }
         }
         log[todayKey] = s
-        confirms[todayKey, default: [:]][String(timeId)] = Date().timeIntervalSince1970
+        if confirm { confirms[todayKey, default: [:]][String(timeId)] = now }
         persist()
     }
 
@@ -240,6 +332,8 @@ final class Store: ObservableObject {
         }
     }
 
+    // MARK: - إدارة الأدوية
+
     func upsert(_ med: Medication) {
         var m = med
         m.times = Array(Set(m.times)).sorted()
@@ -250,16 +344,27 @@ final class Store: ObservableObject {
         }
         pruneToday()
         persist()
-        NotificationManager.shared.reschedule(meds)
+        NotificationManager.shared.reschedule(activeMeds)
+    }
+
+    func setPaused(_ id: UUID, _ paused: Bool) {
+        guard let i = meds.firstIndex(where: { $0.id == id }) else { return }
+        meds[i].paused = paused
+        persist()
+        NotificationManager.shared.reschedule(activeMeds)
     }
 
     func delete(_ id: UUID) {
         meds.removeAll { $0.id == id }
         let prefix = id.uuidString + "|"
         log = log.mapValues { set in set.filter { !$0.hasPrefix(prefix) } }
+        takenAt = takenAt.mapValues { d in d.filter { !$0.key.hasPrefix(prefix) } }
         persist()
-        NotificationManager.shared.reschedule(meds)
+        NotificationManager.shared.reschedule(activeMeds)
     }
+
+    /// لون جديد للدواء الجديد (يتناوب على الألوان)
+    var nextColorIndex: Int { meds.count % MedPalette.hexes.count }
 
     private func pruneToday() {
         var valid = Set<String>()
@@ -271,14 +376,74 @@ final class Store: ObservableObject {
         }
     }
 
+    // MARK: - المسكّن (عند الحاجة)
+
+    var prnToday: [Date] {
+        (prnLog[todayKey] ?? []).sorted().map { Date(timeIntervalSince1970: $0) }
+    }
+
+    var prnLast: Date? { prnToday.last }
+
+    var prnNextAllowed: Date? {
+        prnLast.map { $0.addingTimeInterval(Double(prn.intervalMinutes) * 60) }
+    }
+
+    /// الدقائق المتبقية لين تحل الجرعة التالية (0 = متاحة الحين)
+    var prnWaitMinutes: Int {
+        guard let n = prnNextAllowed else { return 0 }
+        return max(0, Int((n.timeIntervalSinceNow / 60).rounded(.up)))
+    }
+
+    @discardableResult
+    func logPrn(force: Bool = false) -> PRNResult {
+        let wait = prnWaitMinutes
+        if wait > 0 && !force { return .tooSoon(minutes: wait) }
+        prnLog[todayKey, default: []].append(Date().timeIntervalSince1970)
+        persist()
+        refreshPrnReminder()
+        return .logged
+    }
+
+    func removePrn(_ d: Date) {
+        let t = d.timeIntervalSince1970
+        prnLog[todayKey]?.removeAll { abs($0 - t) < 0.5 }
+        persist()
+        refreshPrnReminder()
+    }
+
+    func setPrnName(_ s: String) {
+        prn.name = s
+        persist()
+    }
+
+    func setPrnInterval(_ m: Int) {
+        prn.intervalMinutes = m
+        persist()
+        refreshPrnReminder()
+    }
+
+    func refreshPrnReminder() {
+        if SettingsStore.shared.value.prnReadyReminder,
+           let n = prnNextAllowed, n > Date() {
+            NotificationManager.shared.schedulePrnReady(at: n, name: prn.name)
+        } else {
+            NotificationManager.shared.cancelPrnReady()
+        }
+    }
+
     // MARK: - نسخة احتياطية
 
+    private func makeSaved() -> Saved {
+        Saved(meds: meds, log: log, totals: totals, confirms: confirms,
+              dayConfirmed: dayConfirmed, takenAt: takenAt, skipped: skipped,
+              prnLog: prnLog, prn: prn)
+    }
+
     func exportBackup() -> String {
-        let s = Saved(meds: meds, log: log, totals: totals,
-                      confirms: confirms, dayConfirmed: dayConfirmed)
         let enc = JSONEncoder()
         enc.outputFormatting = [.prettyPrinted, .sortedKeys]
-        guard let d = try? enc.encode(s), let str = String(data: d, encoding: .utf8) else { return "" }
+        guard let d = try? enc.encode(makeSaved()),
+              let str = String(data: d, encoding: .utf8) else { return "" }
         return str
     }
 
@@ -291,31 +456,34 @@ final class Store: ObservableObject {
         totals = s.totals
         confirms = s.confirms ?? [:]
         dayConfirmed = s.dayConfirmed ?? [:]
+        takenAt = s.takenAt ?? [:]
+        skipped = s.skipped ?? [:]
+        prnLog = s.prnLog ?? [:]
+        prn = s.prn ?? PRNConfig()
         persist()
-        NotificationManager.shared.reschedule(meds)
+        NotificationManager.shared.reschedule(activeMeds)
         refreshEndOfDay()
         return true
     }
 
     // MARK: - الحفظ
 
+    private func prune<T>(_ dict: inout [String: T]) {
+        if dict.count > 60 {
+            for k in dict.keys.sorted().dropLast(60) { dict[k] = nil }
+        }
+    }
+
     private func persist() {
         totals[todayKey] = totalToday
-        if log.count > 60 {
-            for k in log.keys.sorted().dropLast(60) { log[k] = nil }
-        }
-        if totals.count > 60 {
-            for k in totals.keys.sorted().dropLast(60) { totals[k] = nil }
-        }
-        if confirms.count > 60 {
-            for k in confirms.keys.sorted().dropLast(60) { confirms[k] = nil }
-        }
-        if dayConfirmed.count > 60 {
-            for k in dayConfirmed.keys.sorted().dropLast(60) { dayConfirmed[k] = nil }
-        }
-        let s = Saved(meds: meds, log: log, totals: totals,
-                      confirms: confirms, dayConfirmed: dayConfirmed)
-        if let data = try? JSONEncoder().encode(s) {
+        prune(&log)
+        prune(&totals)
+        prune(&confirms)
+        prune(&dayConfirmed)
+        prune(&takenAt)
+        prune(&skipped)
+        prune(&prnLog)
+        if let data = try? JSONEncoder().encode(makeSaved()) {
             UserDefaults.standard.set(data, forKey: storeKey)
         }
     }

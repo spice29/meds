@@ -3,7 +3,7 @@ import SwiftUI
 // MARK: - المظهر والألوان
 
 enum AppearanceMode: String, CaseIterable, Codable, Identifiable {
-    case system, light, dark
+    case system, light, dark, night
     var id: String { rawValue }
 
     var title: String {
@@ -11,14 +11,42 @@ enum AppearanceMode: String, CaseIterable, Codable, Identifiable {
         case .system: return "حسب الجهاز"
         case .light: return "فاتح"
         case .dark: return "داكن"
+        case .night: return "ليلي تلقائي"
         }
     }
 
-    var scheme: ColorScheme? {
+    /// الليلي التلقائي: داكن من 7 مساءً إلى 6 صباحاً
+    func scheme(at date: Date) -> ColorScheme? {
         switch self {
         case .system: return nil
         case .light: return .light
         case .dark: return .dark
+        case .night:
+            let h = Calendar.current.component(.hour, from: date)
+            return (h >= 19 || h < 6) ? .dark : .light
+        }
+    }
+}
+
+enum FontScale: String, CaseIterable, Codable, Identifiable {
+    case small, normal, large, xlarge
+    var id: String { rawValue }
+
+    var title: String {
+        switch self {
+        case .small: return "صغير"
+        case .normal: return "عادي"
+        case .large: return "كبير"
+        case .xlarge: return "كبير جداً"
+        }
+    }
+
+    var size: DynamicTypeSize {
+        switch self {
+        case .small: return .small
+        case .normal: return .large
+        case .large: return .xxxLarge
+        case .xlarge: return .accessibility2
         }
     }
 }
@@ -42,7 +70,6 @@ enum AppTheme: String, CaseIterable, Codable, Identifiable {
         }
     }
 
-    /// أعلى الخلفية
     var top: Color {
         switch self {
         case .ocean: return Color(light: 0xD3E6FF, dark: 0x0A1D3B)
@@ -51,7 +78,6 @@ enum AppTheme: String, CaseIterable, Codable, Identifiable {
         }
     }
 
-    /// أسفل الخلفية
     var bottom: Color {
         switch self {
         case .ocean: return Color(light: 0xC9F3EC, dark: 0x0A3A3C)
@@ -60,7 +86,6 @@ enum AppTheme: String, CaseIterable, Codable, Identifiable {
         }
     }
 
-    /// تدرج البطاقة الرئيسية
     var hero: [Color] {
         switch self {
         case .ocean: return [Color(light: 0x1A6FE0, dark: 0x1E4FA8), Color(light: 0x0DA9A2, dark: 0x0D7F7B)]
@@ -75,12 +100,16 @@ enum AppTheme: String, CaseIterable, Codable, Identifiable {
 struct AppSettings: Codable, Equatable {
     var appearance: AppearanceMode = .system
     var theme: AppTheme = .ocean
+    var fontScale: FontScale = .normal
+    var userName: String = ""
+    var dayStartHour: Int = 0
 
     var remindersEnabled = true
     var soundEnabled = true
     var sound: NotifSound = .chime
     var snoozeMinutes = 15
     var lowStockAlerts = true
+    var prnReadyReminder = true
     var endOfDayReminder = true
     var endOfDayHour = 22
     var endOfDayMinute = 0
@@ -92,16 +121,19 @@ struct AppSettings: Codable, Equatable {
 
     init() {}
 
-    // قراءة مرنة: أي إعداد جديد يضاف مستقبلاً ما يخرب الإعدادات المحفوظة
     init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
         appearance = try c.decodeIfPresent(AppearanceMode.self, forKey: .appearance) ?? .system
         theme = try c.decodeIfPresent(AppTheme.self, forKey: .theme) ?? .ocean
+        fontScale = try c.decodeIfPresent(FontScale.self, forKey: .fontScale) ?? .normal
+        userName = try c.decodeIfPresent(String.self, forKey: .userName) ?? ""
+        dayStartHour = try c.decodeIfPresent(Int.self, forKey: .dayStartHour) ?? 0
         remindersEnabled = try c.decodeIfPresent(Bool.self, forKey: .remindersEnabled) ?? true
         soundEnabled = try c.decodeIfPresent(Bool.self, forKey: .soundEnabled) ?? true
         sound = try c.decodeIfPresent(NotifSound.self, forKey: .sound) ?? .chime
         snoozeMinutes = try c.decodeIfPresent(Int.self, forKey: .snoozeMinutes) ?? 15
         lowStockAlerts = try c.decodeIfPresent(Bool.self, forKey: .lowStockAlerts) ?? true
+        prnReadyReminder = try c.decodeIfPresent(Bool.self, forKey: .prnReadyReminder) ?? true
         endOfDayReminder = try c.decodeIfPresent(Bool.self, forKey: .endOfDayReminder) ?? true
         endOfDayHour = try c.decodeIfPresent(Int.self, forKey: .endOfDayHour) ?? 22
         endOfDayMinute = try c.decodeIfPresent(Int.self, forKey: .endOfDayMinute) ?? 0
@@ -135,7 +167,7 @@ final class SettingsStore: ObservableObject {
     @Published var value: AppSettings {
         didSet {
             value.save()
-            NotificationManager.shared.reschedule(Store.shared.meds)
+            NotificationManager.shared.reschedule(Store.shared.activeMeds)
             Store.shared.refreshEndOfDay()
         }
     }

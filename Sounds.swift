@@ -2,90 +2,163 @@ import Foundation
 import AVFoundation
 import AudioToolbox
 
-// نغمات التذكير تتولّد داخل التطبيق نفسه (بدون ملفات صوت خارجية)
+// نغمات التذكير تتولّد داخل التطبيق (عالية ومضغوطة عشان تسمعها بوضوح)
 
 enum NotifSound: String, CaseIterable, Codable, Identifiable {
-    case system, chime, bell, dingdong, gentle, alert
+    case system, chime, bell, alert, dingdong, siren, phone, pulse, gentle
     var id: String { rawValue }
 
     var title: String {
         switch self {
         case .system: return "صوت النظام"
-        case .chime: return "رنّة ناعمة"
+        case .chime: return "رنّة عالية"
         case .bell: return "جرس"
+        case .alert: return "منبه"
         case .dingdong: return "دنق دونق"
+        case .siren: return "صفارة"
+        case .phone: return "رنين هاتف"
+        case .pulse: return "نبضات"
         case .gentle: return "هادئة"
-        case .alert: return "تنبيه قوي"
         }
     }
 
     var fileName: String? {
-        self == .system ? nil : "jorati_v1_\(rawValue).wav"
+        self == .system ? nil : "jorati_v2_\(rawValue).wav"
     }
 }
 
+enum Wave { case sine, square, triangle, saw }
+
 struct Tone {
-    let freq: Double
-    let start: Double
-    let dur: Double
-    let amp: Double
+    var freq: Double
+    var endFreq: Double? = nil
+    var start: Double
+    var dur: Double
+    var amp: Double = 1
+    var wave: Wave = .sine
+    var sustained: Bool = false
+    var harm2: Double = 0.3
 }
 
 enum SoundLibrary {
     static let rate = 44100.0
 
-    static func tones(for s: NotifSound) -> [Tone] {
+    static func spec(for s: NotifSound) -> (tones: [Tone], gain: Double) {
+        var t: [Tone] = []
         switch s {
         case .system:
-            return []
+            break
         case .chime:
-            return [Tone(freq: 1046.5, start: 0.00, dur: 0.7, amp: 0.45),
-                    Tone(freq: 1318.5, start: 0.18, dur: 0.7, amp: 0.45),
-                    Tone(freq: 1568.0, start: 0.36, dur: 1.0, amp: 0.45)]
+            for r in 0..<3 {
+                let base = Double(r) * 1.15
+                for (i, f) in [1047.0, 1319.0, 1568.0, 2093.0].enumerated() {
+                    t.append(Tone(freq: f, start: base + Double(i) * 0.14, dur: 0.9))
+                }
+            }
         case .bell:
-            return [Tone(freq: 880.0, start: 0.0, dur: 1.9, amp: 0.6)]
-        case .dingdong:
-            return [Tone(freq: 987.8, start: 0.00, dur: 0.8, amp: 0.55),
-                    Tone(freq: 783.99, start: 0.45, dur: 1.1, amp: 0.55)]
-        case .gentle:
-            return [Tone(freq: 523.25, start: 0.00, dur: 1.3, amp: 0.4),
-                    Tone(freq: 659.25, start: 0.25, dur: 1.3, amp: 0.35)]
+            for r in 0..<3 {
+                let b = Double(r) * 1.6
+                t.append(Tone(freq: 880, start: b, dur: 1.5, harm2: 0.4))
+                t.append(Tone(freq: 2430, start: b, dur: 1.0, amp: 0.35, harm2: 0))
+            }
         case .alert:
-            return [Tone(freq: 1000.0, start: 0.00, dur: 0.18, amp: 0.55),
-                    Tone(freq: 1000.0, start: 0.28, dur: 0.18, amp: 0.55),
-                    Tone(freq: 1000.0, start: 0.56, dur: 0.18, amp: 0.55),
-                    Tone(freq: 1000.0, start: 0.84, dur: 0.30, amp: 0.55)]
+            for g in 0..<3 {
+                for k in 0..<4 {
+                    t.append(Tone(freq: 1000, start: Double(g) * 1.6 + Double(k) * 0.25,
+                                  dur: 0.15, wave: .square, sustained: true, harm2: 0))
+                }
+            }
+        case .dingdong:
+            for r in 0..<3 {
+                let b = Double(r) * 1.5
+                t.append(Tone(freq: 988, start: b, dur: 0.9))
+                t.append(Tone(freq: 784, start: b + 0.5, dur: 1.0))
+            }
+        case .siren:
+            for k in 0..<4 {
+                let b = Double(k) * 0.9
+                t.append(Tone(freq: 600, endFreq: 1200, start: b, dur: 0.45,
+                              wave: .saw, sustained: true, harm2: 0))
+                t.append(Tone(freq: 1200, endFreq: 600, start: b + 0.45, dur: 0.45,
+                              wave: .saw, sustained: true, harm2: 0))
+            }
+        case .phone:
+            for r in 0..<3 {
+                for k in 0..<12 {
+                    t.append(Tone(freq: k % 2 == 0 ? 440 : 480,
+                                  start: Double(r) * 1.4 + Double(k) * 0.05, dur: 0.06,
+                                  wave: .square, sustained: true, harm2: 0))
+                }
+            }
+        case .pulse:
+            for k in 0..<8 {
+                t.append(Tone(freq: 220, start: Double(k) * 0.35, dur: 0.28,
+                              wave: .triangle, harm2: 0.5))
+            }
+        case .gentle:
+            for r in 0..<2 {
+                let b = Double(r) * 1.6
+                t.append(Tone(freq: 523, start: b, dur: 1.4))
+                t.append(Tone(freq: 659, start: b + 0.3, dur: 1.4))
+            }
+        }
+        return (t, s == .gentle ? 0.6 : 1.0)
+    }
+
+    private static func osc(_ w: Wave, _ phase: Double) -> Double {
+        switch w {
+        case .sine:
+            return sin(phase)
+        case .square:
+            return sin(phase) >= 0 ? 0.7 : -0.7
+        case .triangle:
+            let x = (phase / (2 * Double.pi)).truncatingRemainder(dividingBy: 1)
+            return 1 - 4 * abs(x - 0.5)
+        case .saw:
+            let x = (phase / (2 * Double.pi)).truncatingRemainder(dividingBy: 1)
+            return (2 * x - 1) * 0.7
         }
     }
 
     static func wavData(for sound: NotifSound) -> Data {
-        let list = tones(for: sound)
-        let total = (list.map { $0.start + $0.dur }.max() ?? 0.5) + 0.05
+        let (list, gain) = spec(for: sound)
+        let total = (list.map { $0.start + $0.dur }.max() ?? 0.5) + 0.1
         let n = Int(total * rate)
-        var samples = [Float](repeating: 0, count: n)
+        var buf = [Double](repeating: 0, count: n)
 
         for t in list {
             let s0 = Int(t.start * rate)
             let len = Int(t.dur * rate)
+            var phase = 0.0
             for i in 0..<len {
                 let idx = s0 + i
                 if idx >= n { break }
                 let time = Double(i) / rate
-                let attack = min(1.0, time / 0.005)
-                var decay: Double
-                if sound == .alert {
-                    decay = time < t.dur - 0.02 ? 1.0 : max(0.0, (t.dur - time) / 0.02)
+                let frac = time / t.dur
+                var f = t.freq
+                if let e = t.endFreq { f = t.freq + (e - t.freq) * frac }
+                phase += 2.0 * Double.pi * f / rate
+
+                let env: Double
+                if t.sustained {
+                    env = min(1.0, time / 0.005) * min(1.0, (t.dur - time) / 0.01)
                 } else {
-                    decay = exp(-3.2 * time / t.dur)
+                    env = min(1.0, time / 0.005) * exp(-3.0 * frac)
                 }
-                var v = sin(2.0 * Double.pi * t.freq * time)
-                v += 0.35 * sin(2.0 * Double.pi * t.freq * 2.0 * time) * exp(-5.0 * time / t.dur)
-                if sound == .bell {
-                    v += 0.25 * sin(2.0 * Double.pi * t.freq * 2.76 * time) * exp(-4.0 * time / t.dur)
+
+                var v = osc(t.wave, phase)
+                if t.harm2 > 0 {
+                    v += t.harm2 * sin(2 * phase) * exp(-5 * frac)
                 }
-                samples[idx] += Float(v * attack * decay * t.amp)
+                buf[idx] += v * env * t.amp
             }
         }
+
+        // رفع الصوت: نطبّع لأعلى مستوى ثم نضغطه بشكل ناعم عشان يصير أقوى وأوضح
+        let peak = max(buf.map { abs($0) }.max() ?? 1, 0.0001)
+        let drive = 2.0
+        let norm = tanh(drive)
+        let samples: [Float] = buf.map { Float(tanh(drive * ($0 / peak)) / norm * 0.98 * gain) }
         return encodeWAV(samples)
     }
 
@@ -158,6 +231,7 @@ final class SoundPlayer {
         try? AVAudioSession.sharedInstance().setCategory(.playback)
         try? AVAudioSession.sharedInstance().setActive(true)
         player = try? AVAudioPlayer(contentsOf: url)
+        player?.volume = 1.0
         player?.play()
     }
 }

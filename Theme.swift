@@ -21,6 +21,7 @@ extension Color {
     static let cardBG = Color(light: 0xFFFFFF, dark: 0x12263A)
     static let softText = Color(light: 0x56697F, dark: 0xA3B4C9)
     static let turquoise = Color(light: 0x0FA3A3, dark: 0x4FD1C5)
+    static let onAccent = Color(light: 0xFFFFFF, dark: 0x0A1626)
 }
 
 // اللون الأساسي للثيم الحالي، يوصل لكل الشاشات عبر الـ Environment
@@ -57,4 +58,17 @@ struct CardStyle: ViewModifier {
 
 extension View {
     func card() -> some View { modifier(CardStyle()) }
+
+    /// يمرّر الإعدادات والثيم والخط للنوافذ المنبثقة (sheets)
+    @MainActor
+    func appSheetEnv(_ store: Store, _ settings: SettingsStore) -> some View {
+        self
+            .environmentObject(store)
+            .environmentObject(settings)
+            .environment(\.accent, settings.value.theme.accent)
+            .environment(\.layoutDirection, .rightToLeft)
+            .tint(settings.value.theme.accent)
+            .dynamicTypeSize(settings.value.fontScale.size)
+            .preferredColorScheme(settings.value.appearance.scheme(at: Date()))
+    }
 }

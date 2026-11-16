@@ -185,6 +185,24 @@ final class NotificationManager: NSObject, UNUserNotificationCenterDelegate {
         return list.sorted { ($0.next ?? Date.distantFuture) < ($1.next ?? Date.distantFuture) }
     }
 
+    // MARK: - المسكّن: إشعار لما يحل موعد الجرعة التالية
+
+    func schedulePrnReady(at date: Date, name: String) {
+        let s = AppSettings.load()
+        let content = UNMutableNotificationContent()
+        content.title = "صار يمديك تاخذ \(name)"
+        content.body = "مرّت المدة المحددة بين الجرعتين."
+        content.sound = sound(for: s)
+        let comps = Calendar.current.dateComponents([.year, .month, .day, .hour, .minute, .second], from: date)
+        let trigger = UNCalendarNotificationTrigger(dateMatching: comps, repeats: false)
+        UNUserNotificationCenter.current().add(
+            UNNotificationRequest(identifier: "prn-ready", content: content, trigger: trigger))
+    }
+
+    func cancelPrnReady() {
+        UNUserNotificationCenter.current().removePendingNotificationRequests(withIdentifiers: ["prn-ready"])
+    }
+
     // MARK: - UNUserNotificationCenterDelegate
 
     func userNotificationCenter(_ center: UNUserNotificationCenter,

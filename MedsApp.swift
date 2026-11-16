@@ -21,13 +21,93 @@ struct JoratiApp: App {
                 .environment(\.layoutDirection, .rightToLeft)
                 .environment(\.accent, settings.value.theme.accent)
                 .tint(settings.value.theme.accent)
-                .preferredColorScheme(settings.value.appearance.scheme)
+                .dynamicTypeSize(settings.value.fontScale.size)
                 .task {
                     await NotificationManager.shared.requestAuthorization()
-                    NotificationManager.shared.reschedule(store.meds)
+                    NotificationManager.shared.reschedule(store.activeMeds)
                     store.refreshEndOfDay()
+                    store.refreshPrnReminder()
                 }
         }
+    }
+}
+
+// MARK: - التبويبات
+
+enum AppTab: Int, CaseIterable, Identifiable {
+    case today, cabinet, history, settings
+    var id: Int { rawValue }
+
+    var title: String {
+        switch self {
+        case .today: return "اليوم"
+        case .cabinet: return "الخزانة"
+        case .history: return "السجل"
+        case .settings: return "الإعدادات"
+        }
+    }
+
+    var icon: String {
+        switch self {
+        case .today: return "checklist"
+        case .cabinet: return "pills.fill"
+        case .history: return "chart.bar.fill"
+        case .settings: return "gearshape.fill"
+        }
+    }
+}
+
+/// شريط سفلي عائم: أيقونات كبيرة وواضحة، والتبويب النشط يتنقّل بحركة ناعمة
+struct FloatingTabBar: View {
+    @Binding var selection: AppTab
+    @EnvironmentObject var settings: SettingsStore
+    @Environment(\.accent) private var accent
+    @Namespace private var ns
+
+    var body: some View {
+        HStack(spacing: 0) {
+            ForEach(AppTab.allCases) { t in
+                let on = selection == t
+                Button {
+                    if settings.value.haptics {
+                        UIImpactFeedbackGenerator(style: .light).impactOccurred()
+                    }
+                    withAnimation(.spring(response: 0.42, dampingFraction: 0.72)) {
+                        selection = t
+                    }
+                } label: {
+                    VStack(spacing: 3) {
+                        Image(systemName: t.icon)
+                            .font(.system(size: 21, weight: .semibold))
+                            .scaleEffect(on ? 1.18 : 1.0)
+                            .offset(y: on ? -1 : 0)
+                        Text(t.title)
+                            .font(.caption2.weight(.bold))
+                    }
+                    .foregroundStyle(on ? Color.onAccent : Color.softText)
+                    .frame(maxWidth: .infinity)
+                    .padding(.vertical, 9)
+                    .background {
+                        if on {
+                            Capsule()
+                                .fill(accent)
+                                .shadow(color: accent.opacity(0.4), radius: 8, x: 0, y: 3)
+                                .matchedGeometryEffect(id: "tabBG", in: ns)
+                        }
+                    }
+                    .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel(t.title)
+            }
+        }
+        .padding(6)
+        .background(.ultraThinMaterial, in: Capsule())
+        .overlay(Capsule().stroke(Color.white.opacity(0.18), lineWidth: 1))
+        .shadow(color: Color.black.opacity(0.16), radius: 14, x: 0, y: 6)
+        .frame(maxWidth: 520)
+        .padding(.horizontal, 16)
+        .padding(.bottom, 6)
     }
 }
 
@@ -35,6 +115,7 @@ struct RootView: View {
     @EnvironmentObject var store: Store
     @EnvironmentObject var settings: SettingsStore
     @Environment(\.scenePhase) private var phase
+    @State private var tab: AppTab = .today
     @State private var locked: Bool
     private let tick = Timer.publish(every: 60, on: .main, in: .common).autoconnect()
 
@@ -43,16 +124,21 @@ struct RootView: View {
     }
 
     var body: some View {
-        TabView {
-            TodayView()
-                .tabItem { Label("اليوم", systemImage: "checklist") }
-            CabinetView()
-                .tabItem { Label("الخزانة", systemImage: "pills.fill") }
-            HistoryView()
-                .tabItem { Label("السجل", systemImage: "chart.bar.fill") }
-            SettingsView()
-                .tabItem { Label("الإعدادات", systemImage: "gearshape.fill") }
+        Group {
+            switch tab {
+            case .today: TodayView()
+            case .cabinet: CabinetView()
+            case .history: HistoryView()
+            case .settings: SettingsView()
+            }
         }
+        .id(tab)
+        .transition(.opacity.combined(with: .scale(scale: 0.985)))
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .safeAreaInset(edge: .bottom, spacing: 0) {
+            FloatingTabBar(selection: $tab)
+        }
+        .preferredColorScheme(settings.value.appearance.scheme(at: Date()))
         .overlay {
             if locked {
                 LockView(unlock: authenticate)

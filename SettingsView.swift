@@ -29,7 +29,8 @@ struct SettingsView: View {
     var body: some View {
         NavigationStack {
             Form {
-                appearanceSection
+                displaySection
+                dayStartSection
                 remindersSection
                 soundSection
                 confirmSection
@@ -47,27 +48,20 @@ struct SettingsView: View {
                 }
             }
             .sheet(isPresented: $showBackup) {
-                BackupView()
-                    .environmentObject(store)
-                    .environmentObject(settingsStore)
-                    .environment(\.accent, settingsStore.value.theme.accent)
-                    .environment(\.layoutDirection, .rightToLeft)
-                    .tint(settingsStore.value.theme.accent)
-                    .preferredColorScheme(settingsStore.value.appearance.scheme)
+                BackupView().appSheetEnv(store, settingsStore)
             }
         }
     }
 
-    // MARK: المظهر
+    // MARK: العرض
 
-    private var appearanceSection: some View {
+    private var displaySection: some View {
         Section {
             Picker("الوضع", selection: $settingsStore.value.appearance) {
                 ForEach(AppearanceMode.allCases) { m in
                     Text(m.title).tag(m)
                 }
             }
-            .pickerStyle(.segmented)
 
             HStack(spacing: 14) {
                 ForEach(AppTheme.allCases) { t in
@@ -97,8 +91,38 @@ struct SettingsView: View {
                     .onTapGesture { settingsStore.value.theme = t }
                 }
             }
+
+            VStack(alignment: .leading, spacing: 8) {
+                Text("حجم الخط").font(.subheadline)
+                Picker("حجم الخط", selection: $settingsStore.value.fontScale) {
+                    ForEach(FontScale.allCases) { f in
+                        Text(f.title).tag(f)
+                    }
+                }
+                .pickerStyle(.segmented)
+            }
+
+            TextField("اسمك (يظهر في التحية)", text: $settingsStore.value.userName)
         } header: {
-            Text("المظهر والألوان")
+            Text("العرض والمظهر")
+        } footer: {
+            Text("الليلي التلقائي: داكن من 7 مساءً إلى 6 صباحاً، وفاتح باقي اليوم.")
+        }
+    }
+
+    // MARK: بداية اليوم
+
+    private var dayStartSection: some View {
+        Section {
+            Picker("بداية اليوم", selection: $settingsStore.value.dayStartHour) {
+                ForEach(0..<7, id: \.self) { h in
+                    Text(h == 0 ? "12:00 ص (منتصف الليل)" : "\(h):00 ص").tag(h)
+                }
+            }
+        } header: {
+            Text("اليوم")
+        } footer: {
+            Text("لو جرعاتك تبدأ بعد منتصف الليل (مثل الساعة 1 ص)، خلّ بداية اليوم 3 أو 6 ص عشان تنحسب مع اليوم اللي قبلها.")
         }
     }
 
@@ -129,6 +153,7 @@ struct SettingsView: View {
             }
 
             Toggle("تنبيه نقص المخزون", isOn: $settingsStore.value.lowStockAlerts)
+            Toggle("تنبيه لما يحل موعد المسكّن", isOn: $settingsStore.value.prnReadyReminder)
 
             Toggle("تذكير تأكيد نهاية اليوم", isOn: $settingsStore.value.endOfDayReminder)
             if settingsStore.value.endOfDayReminder {
@@ -155,7 +180,8 @@ struct SettingsView: View {
                         Text(s.title)
                         Spacer()
                         if settingsStore.value.sound == s {
-                            Image(systemName: "checkmark").foregroundStyle(settingsStore.value.theme.accent)
+                            Image(systemName: "checkmark")
+                                .foregroundStyle(settingsStore.value.theme.accent)
                         }
                     }
                     .contentShape(Rectangle())
@@ -168,7 +194,7 @@ struct SettingsView: View {
         } header: {
             Text("الصوت")
         } footer: {
-            Text("اضغط على النغمة لتسمعها وتختارها. الصوت يتبع إعدادات جهازك (الصامت ووضع التركيز).")
+            Text("اضغط على النغمة لتسمعها وتختارها. النغمات مصمّمة عالية وطويلة، لكن قوتها الفعلية تتبع صوت الرنين في جهازك، فخلّه مرتفع وتأكد إن الصامت وأوضاع التركيز مطفية.")
         }
     }
 
@@ -385,7 +411,7 @@ struct DeveloperView: View {
                 }
 
                 Button {
-                    NotificationManager.shared.reschedule(store.meds)
+                    NotificationManager.shared.reschedule(store.activeMeds)
                     store.refreshEndOfDay()
                     message = "تمت إعادة جدولة الإشعارات ✅"
                     Task {

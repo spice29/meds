@@ -10,39 +10,96 @@ func durationText(_ m: Int) -> String {
     return "\(h) س و\(r) د"
 }
 
+let arabicLocale = Locale(identifier: "ar_SA@calendar=gregorian")
+
 // MARK: - تبويب اليوم
 
 struct TodayView: View {
     @EnvironmentObject var store: Store
+    @State private var showTomorrow = false
 
     var body: some View {
         NavigationStack {
             ScrollView {
                 VStack(spacing: 14) {
+                    GreetingHeader()
+
+                    if !store.meds.isEmpty {
+                        Picker("", selection: $showTomorrow) {
+                            Text("اليوم").tag(false)
+                            Text("غداً").tag(true)
+                        }
+                        .pickerStyle(.segmented)
+                    }
+
                     NotificationsBanner()
-                    if store.meds.isEmpty {
-                        VStack(spacing: 8) {
-                            Image(systemName: "pills").font(.largeTitle)
-                            Text("ما أضفت أي دواء بعد").font(.headline)
-                            Text("افتح تبويب الخزانة وأضف أول دواء")
-                                .font(.footnote).foregroundStyle(Color.softText)
-                        }
-                        .frame(maxWidth: .infinity)
-                        .card()
+
+                    if showTomorrow {
+                        TomorrowContent()
                     } else {
-                        SummaryCard()
-                        LowStockBanner()
-                        ForEach(store.schedule) { g in
-                            TimeCard(group: g)
-                        }
-                        DayConfirmCard()
+                        TodayContent(showTomorrow: $showTomorrow)
                     }
                 }
                 .padding()
+                .frame(maxWidth: 900)
+                .frame(maxWidth: .infinity)
             }
             .background(ThemedBackground().ignoresSafeArea())
-            .navigationTitle("الجرعات اليومية")
+            .toolbar(.hidden, for: .navigationBar)
+            // بعد تأكيد اليوم تنتقل الصفحة لجدول الغد
+            .onChange(of: store.isDayConfirmed) { confirmed in
+                if confirmed {
+                    withAnimation(.easeInOut(duration: 0.3)) { showTomorrow = true }
+                }
+            }
         }
+    }
+}
+
+struct GreetingHeader: View {
+    @EnvironmentObject var store: Store
+    @EnvironmentObject var settings: SettingsStore
+
+    var body: some View {
+        let hour = Calendar.current.component(.hour, from: Date())
+        let name = settings.value.userName.trimmingCharacters(in: .whitespaces)
+        let hi = hour < 12 ? "صباح الخير" : "مساء الخير"
+
+        HStack(spacing: 12) {
+            VStack(alignment: .leading, spacing: 2) {
+                Text(name.isEmpty ? hi : "\(hi) يا \(name)")
+                    .font(.title2.bold())
+                Text(Date.now, format: .dateTime.weekday(.wide).day().month(.wide))
+                    .environment(\.locale, arabicLocale)
+                    .font(.subheadline)
+                    .foregroundStyle(Color.softText)
+            }
+            Spacer()
+            ProgressRing(done: store.doneToday, total: store.totalToday)
+        }
+    }
+}
+
+struct ProgressRing: View {
+    @Environment(\.accent) private var accent
+    let done: Int
+    let total: Int
+
+    var body: some View {
+        let p = total > 0 ? min(1.0, Double(done) / Double(total)) : 0.0
+        ZStack {
+            Circle().stroke(Color.softText.opacity(0.2), lineWidth: 8)
+            Circle()
+                .trim(from: 0, to: p)
+                .stroke(p >= 1 ? Color.green : accent,
+                        style: StrokeStyle(lineWidth: 8, lineCap: .round))
+                .rotationEffect(.degrees(-90))
+                .animation(.easeOut(duration: 0.5), value: p)
+            Text("\(done)/\(total)")
+                .font(.footnote.bold())
+                .monospacedDigit()
+        }
+        .frame(width: 64, height: 64)
     }
 }
 
@@ -75,51 +132,168 @@ struct NotificationsBanner: View {
     }
 }
 
-struct SummaryCard: View {
+// MARK: - محتوى اليوم
+
+struct TodayContent: View {
     @EnvironmentObject var store: Store
-    @EnvironmentObject var settings: SettingsStore
+    @Binding var showTomorrow: Bool
 
     var body: some View {
-        let done = store.doneToday
-        let total = store.totalToday
-        let finished = total > 0 && done >= total
-
-        VStack(alignment: .leading, spacing: 10) {
-            Text(Date.now, format: .dateTime.weekday(.wide).day().month(.wide))
-                .environment(\.locale, Locale(identifier: "ar_SA@calendar=gregorian"))
-                .font(.subheadline)
-                .opacity(0.85)
-
-            HStack(alignment: .firstTextBaseline, spacing: 6) {
-                Text("\(done)")
-                    .font(.system(size: 52, weight: .bold, design: .rounded))
-                Text("/ \(total)")
-                    .font(.title2)
-                    .opacity(0.8)
-                Spacer()
-                Text(finished ? "تم أخذها" : "المتبقي: \(max(total - done, 0))")
-                    .font(.headline)
+        VStack(spacing: 14) {
+            if store.activeMeds.isEmpty {
+                VStack(spacing: 8) {
+                    Image(systemName: "pills").font(.largeTitle)
+                    Text("ما عندك جرعات اليوم").font(.headline)
+                    Text("أضف أدويتك من تبويب الخزانة")
+                        .font(.footnote).foregroundStyle(Color.softText)
+                }
+                .frame(maxWidth: .infinity)
+                .card()
+            } else {
+                HeroCard(showTomorrow: $showTomorrow)
+                LowStockBanner()
             }
 
-            ProgressView(value: Double(done), total: Double(max(total, 1)))
-                .tint(Color.white)
+            LazyVGrid(columns: [GridItem(.adaptive(minimum: 340), spacing: 14, alignment: .top)],
+                      spacing: 14) {
+                ForEach(store.schedule) { g in
+                    SlotCard(group: g)
+                }
+                PRNCard()
+            }
 
-            if finished {
-                Label(store.isDayConfirmed ? "تم تأكيد اليوم" : "اكتملت جميع جرعات اليوم",
-                      systemImage: "checkmark.seal.fill")
-                    .font(.headline)
-            } else if let n = store.nextPending {
-                Label("القادمة \(n.label) · بعد \(durationText(n.inMinutes))", systemImage: "clock")
-                    .font(.subheadline)
+            if !store.activeMeds.isEmpty {
+                DayConfirmCard()
             }
         }
-        .foregroundStyle(Color.white)
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .padding(18)
-        .background(LinearGradient(colors: settings.value.theme.hero,
-                                   startPoint: .topLeading, endPoint: .bottomTrailing),
-                    in: RoundedRectangle(cornerRadius: 24, style: .continuous))
-        .shadow(color: Color.black.opacity(0.12), radius: 10, x: 0, y: 4)
+    }
+}
+
+struct HeroCard: View {
+    @EnvironmentObject var store: Store
+    @EnvironmentObject var settings: SettingsStore
+    @Binding var showTomorrow: Bool
+    @State private var askConfirm = false
+
+    private let heroText = Color(red: 0.04, green: 0.31, blue: 0.70)
+
+    var body: some View {
+        if let g = store.heroGroup {
+            let pending = g.meds.filter { !store.isTaken($0, g.time) }.count
+            let allTaken = pending == 0
+            let late = store.isLate(g.time)
+            let missed = store.isMissed(g.time) && !allTaken
+
+            VStack(alignment: .leading, spacing: 10) {
+                HStack(spacing: 8) {
+                    Text(g.time.label)
+                        .font(.system(size: 42, weight: .bold, design: .rounded))
+                    Text(missed ? "فاتتك" : (late ? "الآن" : "القادمة"))
+                        .font(.caption.bold())
+                        .padding(.horizontal, 10).padding(.vertical, 3)
+                        .background(missed ? Color.red : Color.white.opacity(0.25), in: Capsule())
+                    Spacer()
+                }
+
+                Text(late
+                     ? "\(g.time.period.title) · وقتها \(g.time.label) · \(g.meds.count) أدوية"
+                     : "\(g.time.period.title) · بعد \(durationText(store.minutesUntil(g.time))) · \(g.meds.count) أدوية")
+                    .font(.subheadline)
+                    .opacity(0.9)
+
+                HStack(spacing: 6) {
+                    ForEach(g.meds) { m in
+                        Circle()
+                            .fill(m.color)
+                            .frame(width: 14, height: 14)
+                            .overlay(Circle().stroke(Color.white.opacity(0.7), lineWidth: 2))
+                    }
+                }
+
+                HStack(spacing: 10) {
+                    Button {
+                        if allTaken {
+                            askConfirm = true
+                        } else {
+                            if settings.value.haptics {
+                                UIImpactFeedbackGenerator(style: .medium).impactOccurred()
+                            }
+                            withAnimation { store.takeAll(g.id) }
+                        }
+                    } label: {
+                        Text(allTaken ? "تأكيد أخذ الجرعات"
+                             : (missed ? "خذها الآن (\(pending))" : "أخذتها كلها (\(pending))"))
+                            .font(.headline)
+                            .frame(maxWidth: .infinity)
+                            .padding(.vertical, 14)
+                            .background(Color.white, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
+                            .foregroundStyle(heroText)
+                    }
+                    .buttonStyle(.plain)
+
+                    if missed {
+                        Button {
+                            store.skipSlot(g.id)
+                        } label: {
+                            Text("تخطّيتها")
+                                .font(.headline)
+                                .padding(.horizontal, 16)
+                                .padding(.vertical, 14)
+                                .background(Color.white.opacity(0.22),
+                                            in: RoundedRectangle(cornerRadius: 16, style: .continuous))
+                        }
+                        .buttonStyle(.plain)
+                    }
+                }
+            }
+            .foregroundStyle(Color.white)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .padding(18)
+            .background(LinearGradient(colors: settings.value.theme.hero,
+                                       startPoint: .topLeading, endPoint: .bottomTrailing),
+                        in: RoundedRectangle(cornerRadius: 26, style: .continuous))
+            .shadow(color: Color.black.opacity(0.14), radius: 12, x: 0, y: 5)
+            .confirmationDialog("تأكيد جرعات \(g.time.label)",
+                                isPresented: $askConfirm, titleVisibility: .visible) {
+                Button("نعم، أخذتها كلها") {
+                    if settings.value.haptics {
+                        UINotificationFeedbackGenerator().notificationOccurred(.success)
+                    }
+                    store.confirmSlot(g.id)
+                }
+                Button("إلغاء", role: .cancel) {}
+            } message: {
+                Text("بعد التأكيد تنقفل الجرعات عشان ما تنشال علامة الصح بالغلط.")
+            }
+        } else if store.totalToday > 0 {
+            VStack(alignment: .leading, spacing: 8) {
+                Text("ما شاء الله 🎉")
+                    .font(.system(size: 34, weight: .bold, design: .rounded))
+                Text(store.isDayConfirmed
+                     ? "خلّصت جرعات اليوم وانحفظت في السجل."
+                     : "خلّصت كل الأوقات. أكّد إتمام اليوم من الأسفل.")
+                    .font(.subheadline)
+                Button {
+                    withAnimation { showTomorrow = true }
+                } label: {
+                    Text("عرض جرعات الغد")
+                        .font(.headline)
+                        .padding(.horizontal, 18)
+                        .padding(.vertical, 12)
+                        .background(Color.white, in: Capsule())
+                        .foregroundStyle(heroText)
+                }
+                .buttonStyle(.plain)
+            }
+            .foregroundStyle(Color.white)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .padding(18)
+            .background(LinearGradient(colors: [Color(light: 0x1E9E5A, dark: 0x137A45),
+                                                Color(light: 0x0DA9A2, dark: 0x0D7F7B)],
+                                       startPoint: .topLeading, endPoint: .bottomTrailing),
+                        in: RoundedRectangle(cornerRadius: 26, style: .continuous))
+            .shadow(color: Color.black.opacity(0.14), radius: 12, x: 0, y: 5)
+        }
     }
 }
 
@@ -143,7 +317,9 @@ struct LowStockBanner: View {
     }
 }
 
-struct TimeCard: View {
+// MARK: - بطاقة وقت (صباح / ظهر / مساء)
+
+struct SlotCard: View {
     @EnvironmentObject var store: Store
     @EnvironmentObject var settings: SettingsStore
     let group: DoseGroup
@@ -151,51 +327,16 @@ struct TimeCard: View {
     @State private var askUndo = false
 
     var body: some View {
-        let p = group.time.period
-        let doneCount = group.meds.filter { store.isTaken($0, group.time) }.count
-        let allDone = doneCount == group.meds.count
         let confirmedAt = store.slotConfirmDate(group.id)
-        let locked = store.isLocked(group.id)
+        let skipped = store.isSkipped(group.id)
 
-        VStack(alignment: .leading, spacing: 4) {
-            HStack(spacing: 10) {
-                Image(systemName: p.icon).foregroundStyle(p.color)
-                Text(group.time.label).font(.title3.bold()).foregroundStyle(p.color)
-                Text(p.title).font(.headline)
-                StatusTag(group: group, allDone: allDone)
-                Spacer()
-                Text("\(doneCount)/\(group.meds.count)")
-                    .monospacedDigit()
-                    .foregroundStyle(Color.softText)
-            }
-
-            ForEach(group.meds) { med in
-                DoseRow(med: med, time: group.time, locked: locked)
-            }
-
-            if let at = confirmedAt {
-                HStack(spacing: 8) {
-                    Image(systemName: "checkmark.seal.fill").foregroundStyle(Color.green)
-                    Text("تم التأكيد \(at.formatted(date: .omitted, time: .shortened))")
-                        .font(.footnote.weight(.semibold))
-                        .foregroundStyle(Color.green)
-                    Spacer()
-                    if settings.value.allowUndoConfirm {
-                        Button("تراجع") { askUndo = true }
-                            .font(.footnote)
-                    }
-                }
-                .padding(.top, 6)
-            } else if allDone {
-                Button { askConfirm = true } label: {
-                    Label("تأكيد أخذ جرعات \(group.time.label)", systemImage: "checkmark.shield.fill")
-                        .frame(maxWidth: .infinity)
-                }
-                .buttonStyle(.borderedProminent)
-                .padding(.top, 6)
+        Group {
+            if confirmedAt != nil || skipped {
+                collapsed(confirmedAt: confirmedAt, skipped: skipped)
+            } else {
+                full
             }
         }
-        .card()
         .confirmationDialog("تأكيد جرعات \(group.time.label)",
                             isPresented: $askConfirm, titleVisibility: .visible) {
             Button("نعم، أخذتها كلها") {
@@ -209,11 +350,68 @@ struct TimeCard: View {
             Text("بعد التأكيد تنقفل الجرعات عشان ما تنشال علامة الصح بالغلط.")
         }
         .confirmationDialog("إلغاء التأكيد؟", isPresented: $askUndo, titleVisibility: .visible) {
-            Button("إلغاء التأكيد", role: .destructive) { store.undoConfirmSlot(group.id) }
+            Button("إلغاء التأكيد", role: .destructive) {
+                if skipped { store.unskipSlot(group.id) } else { store.undoConfirmSlot(group.id) }
+            }
             Button("رجوع", role: .cancel) {}
         } message: {
             Text("راح تنفتح الجرعات من جديد ويسقط تأكيد اليوم لو كان مؤكد.")
         }
+    }
+
+    // وقت مكتمل ومؤكد: ينطوي في سطر واحد
+    private func collapsed(confirmedAt: Date?, skipped: Bool) -> some View {
+        let p = group.time.period
+        return HStack(spacing: 10) {
+            Image(systemName: skipped ? "forward.fill" : "checkmark.seal.fill")
+                .foregroundStyle(skipped ? Color.softText : Color.green)
+            Text(group.time.label).font(.headline).foregroundStyle(p.color)
+            Text(p.title).font(.subheadline)
+            Spacer()
+            if skipped {
+                Text("تم التخطي").font(.footnote).foregroundStyle(Color.softText)
+            } else if let at = confirmedAt {
+                Text("مؤكدة \(at.formatted(date: .omitted, time: .shortened))")
+                    .font(.footnote).foregroundStyle(Color.green)
+            }
+            if skipped || settings.value.allowUndoConfirm {
+                Button("تراجع") { askUndo = true }.font(.footnote)
+            }
+        }
+        .card()
+    }
+
+    private var full: some View {
+        let p = group.time.period
+        let doneCount = group.meds.filter { store.isTaken($0, group.time) }.count
+        let allDone = doneCount == group.meds.count
+
+        return VStack(alignment: .leading, spacing: 4) {
+            HStack(spacing: 10) {
+                Image(systemName: p.icon).foregroundStyle(p.color)
+                Text(group.time.label).font(.title3.bold()).foregroundStyle(p.color)
+                Text(p.title).font(.headline)
+                StatusTag(group: group, allDone: allDone)
+                Spacer()
+                Text("\(doneCount)/\(group.meds.count)")
+                    .monospacedDigit()
+                    .foregroundStyle(Color.softText)
+            }
+
+            ForEach(group.meds) { med in
+                DoseRow(med: med, time: group.time, locked: store.isLocked(group.id))
+            }
+
+            if allDone {
+                Button { askConfirm = true } label: {
+                    Label("تأكيد أخذ جرعات \(group.time.label)", systemImage: "checkmark.shield.fill")
+                        .frame(maxWidth: .infinity)
+                }
+                .buttonStyle(.borderedProminent)
+                .padding(.top, 6)
+            }
+        }
+        .card()
     }
 }
 
@@ -225,7 +423,7 @@ struct StatusTag: View {
 
     private var tag: (String, Color)? {
         if allDone { return nil }
-        if group.time.minutes + 60 < minutesNow() { return ("متأخرة", Color.red) }
+        if store.isMissed(group.time) { return ("فاتتك", Color.red) }
         if store.nextPendingTimeId == group.id { return ("التالي", accent) }
         return nil
     }
@@ -244,9 +442,20 @@ struct StatusTag: View {
 struct DoseRow: View {
     @EnvironmentObject var store: Store
     @EnvironmentObject var settings: SettingsStore
+    @Environment(\.accent) private var accent
     let med: Medication
     let time: DoseTime
     let locked: Bool
+
+    private var infoLine: String {
+        var parts: [String] = []
+        if med.meal != .unspecified { parts.append(med.meal.title) }
+        if !med.note.isEmpty { parts.append(med.note) }
+        if let t = store.takenDate(med, time) {
+            parts.append("أخذتها \(t.formatted(date: .omitted, time: .shortened))")
+        }
+        return parts.joined(separator: " · ")
+    }
 
     var body: some View {
         let taken = store.isTaken(med, time)
@@ -255,35 +464,37 @@ struct DoseRow: View {
             if settings.value.haptics {
                 UIImpactFeedbackGenerator(style: .light).impactOccurred()
             }
-            store.toggle(med, time)
+            withAnimation(.spring(response: 0.3, dampingFraction: 0.7)) {
+                store.toggle(med, time)
+            }
         } label: {
             HStack(spacing: 12) {
+                RoundedRectangle(cornerRadius: 3)
+                    .fill(med.color)
+                    .frame(width: 5, height: 42)
+
+                VStack(alignment: .leading, spacing: 3) {
+                    Text(med.name)
+                        .font(.body.weight(.semibold))
+                        .strikethrough(taken)
+                        .opacity(taken ? 0.55 : 1)
+                    if !infoLine.isEmpty {
+                        Text(infoLine).font(.caption).foregroundStyle(Color.softText)
+                    }
+                }
+
+                Spacer(minLength: 6)
+
+                Text(med.doseText)
+                    .font(.subheadline.bold())
+                    .padding(.horizontal, 10).padding(.vertical, 5)
+                    .background(accent.opacity(0.14), in: Capsule())
+                    .foregroundStyle(accent)
+
                 Image(systemName: taken ? "checkmark.circle.fill" : "circle")
                     .font(.title2)
                     .foregroundStyle(taken ? Color.green : time.period.color)
-
-                VStack(alignment: .leading, spacing: 2) {
-                    HStack(spacing: 6) {
-                        Image(systemName: med.form.icon)
-                            .font(.caption)
-                            .foregroundStyle(Color.softText)
-                        Text(med.name)
-                            .font(.body.weight(.semibold))
-                            .strikethrough(taken)
-                    }
-                    Text(med.doseText)
-                        .font(.subheadline.bold())
-                        .foregroundStyle(time.period.color)
-                    if med.meal != .unspecified {
-                        Text(med.meal.title).font(.caption).foregroundStyle(Color.softText)
-                    }
-                    if !med.note.isEmpty {
-                        Text(med.note).font(.caption).foregroundStyle(Color.softText)
-                    }
-                }
-                .opacity(taken ? 0.55 : 1)
-
-                Spacer()
+                    .scaleEffect(taken ? 1.08 : 1.0)
 
                 if locked {
                     Image(systemName: "lock.fill")
@@ -298,6 +509,119 @@ struct DoseRow: View {
         .allowsHitTesting(!locked)
     }
 }
+
+// MARK: - المسكّن (عند الحاجة)
+
+struct PRNCard: View {
+    @EnvironmentObject var store: Store
+    @EnvironmentObject var settings: SettingsStore
+    @Environment(\.accent) private var accent
+    @State private var askForce = false
+    @State private var removing: Date?
+
+    private func tapLog() {
+        switch store.logPrn() {
+        case .logged:
+            if settings.value.haptics {
+                UINotificationFeedbackGenerator().notificationOccurred(.success)
+            }
+        case .tooSoon:
+            askForce = true
+        }
+    }
+
+    var body: some View {
+        let wait = store.prnWaitMinutes
+        let ok = wait == 0
+        let interval = Double(store.prn.intervalMinutes)
+        let last = store.prnLast
+        let progress: Double = {
+            guard let l = last else { return 1 }
+            return min(1, max(0, -l.timeIntervalSinceNow / 60 / interval))
+        }()
+
+        VStack(alignment: .leading, spacing: 10) {
+            HStack(spacing: 8) {
+                Image(systemName: "cross.vial.fill").foregroundStyle(accent)
+                TextField("اسم المسكّن",
+                          text: Binding(get: { store.prn.name },
+                                        set: { store.setPrnName($0) }))
+                    .font(.headline)
+                Spacer()
+                Text("\(store.prnToday.count) اليوم")
+                    .font(.footnote)
+                    .foregroundStyle(Color.softText)
+            }
+
+            Picker("", selection: Binding(get: { store.prn.intervalMinutes },
+                                          set: { store.setPrnInterval($0) })) {
+                ForEach([120, 180, 240, 360, 480], id: \.self) { m in
+                    Text("كل \(m / 60) س").tag(m)
+                }
+            }
+            .pickerStyle(.segmented)
+
+            ProgressView(value: progress)
+                .tint(ok ? Color.green : accent)
+
+            if let l = last {
+                Text("آخر جرعة \(l.formatted(date: .omitted, time: .shortened)) · قبل \(durationText(Int(-l.timeIntervalSinceNow / 60)))")
+                    .font(.footnote)
+                    .foregroundStyle(Color.softText)
+            } else {
+                Text("ما أخذت المسكّن اليوم")
+                    .font(.footnote)
+                    .foregroundStyle(Color.softText)
+            }
+
+            Text(ok ? "تقدر تاخذه الحين" : "المتاح بعد \(durationText(wait))")
+                .font(.subheadline.bold())
+                .foregroundStyle(ok ? Color.green : Color.orange)
+
+            Button { tapLog() } label: {
+                Label("أخذت المسكّن الآن", systemImage: "plus.circle.fill")
+                    .frame(maxWidth: .infinity)
+            }
+            .buttonStyle(.borderedProminent)
+            .tint(ok ? accent : Color.gray)
+
+            LazyVGrid(columns: [GridItem(.adaptive(minimum: 92), spacing: 6)],
+                      alignment: .leading, spacing: 6) {
+                ForEach(store.prnToday, id: \.self) { d in
+                    Button { removing = d } label: {
+                        HStack(spacing: 4) {
+                            Text(d.formatted(date: .omitted, time: .shortened))
+                            Image(systemName: "xmark.circle.fill")
+                        }
+                        .font(.caption.bold())
+                        .padding(.horizontal, 8).padding(.vertical, 4)
+                        .background(accent.opacity(0.14), in: Capsule())
+                        .foregroundStyle(accent)
+                    }
+                    .buttonStyle(.plain)
+                }
+            }
+        }
+        .card()
+        .confirmationDialog("لسه ما مرّت المدة بين الجرعتين",
+                            isPresented: $askForce, titleVisibility: .visible) {
+            Button("سجّلها رغم ذلك", role: .destructive) { store.logPrn(force: true) }
+            Button("إلغاء", role: .cancel) {}
+        } message: {
+            Text("المدة المحددة كل \(store.prn.intervalMinutes / 60) ساعات. تأكد قبل ما تسجّل.")
+        }
+        .confirmationDialog("حذف هذا التسجيل؟",
+                            isPresented: Binding(get: { removing != nil },
+                                                 set: { if !$0 { removing = nil } }),
+                            titleVisibility: .visible,
+                            presenting: removing) { d in
+            Button("حذف", role: .destructive) { store.removePrn(d) }
+            Button("إلغاء", role: .cancel) {}
+        }
+    }
+}
+
+// MARK: - تأكيد اليوم
 
 struct DayConfirmCard: View {
     @EnvironmentObject var store: Store
@@ -325,9 +649,9 @@ struct DayConfirmCard: View {
                         Button("تراجع") { askUndo = true }.font(.footnote)
                     }
                 }
-            } else if total > 0 && done >= total {
+            } else if store.canConfirmDay {
                 Text("خلّصت كل جرعات اليوم 🎉").font(.headline)
-                Text("أكّد إتمام اليوم عشان ينحفظ في السجل.")
+                Text("أكّد إتمام اليوم عشان ينحفظ في السجل وتنتقل لجدول الغد.")
                     .font(.footnote).foregroundStyle(Color.softText)
                 Button { ask = true } label: {
                     Label("تأكيد إتمام جرعات اليوم", systemImage: "checkmark.seal.fill")
@@ -352,7 +676,7 @@ struct DayConfirmCard: View {
             }
             Button("إلغاء", role: .cancel) {}
         } message: {
-            Text("ينحفظ اليوم في السجل كيوم مؤكد.")
+            Text("ينحفظ اليوم في السجل كيوم مؤكد، وتنتقل الصفحة لجدول الغد.")
         }
         .confirmationDialog("إلغاء تأكيد اليوم؟", isPresented: $askUndo, titleVisibility: .visible) {
             Button("إلغاء التأكيد", role: .destructive) { store.undoConfirmDay() }
@@ -361,444 +685,87 @@ struct DayConfirmCard: View {
     }
 }
 
-// MARK: - خزانة الأدوية
+// MARK: - جدول الغد
 
-struct CabinetView: View {
+struct TomorrowContent: View {
     @EnvironmentObject var store: Store
     @EnvironmentObject var settings: SettingsStore
-    @Environment(\.accent) private var accent
-    @State private var editing: Medication?
 
     var body: some View {
-        NavigationStack {
-            ScrollView {
-                LazyVStack(spacing: 12) {
-                    if store.meds.isEmpty {
-                        Text("الخزانة فاضية، اضغط + لإضافة دواء")
-                            .foregroundStyle(Color.softText)
-                            .frame(maxWidth: .infinity)
-                            .card()
-                    }
-                    ForEach(store.meds) { med in
-                        Button { editing = med } label: { CabinetCard(med: med) }
-                            .buttonStyle(.plain)
-                    }
-                }
-                .padding()
-            }
-            .background(ThemedBackground().ignoresSafeArea())
-            .navigationTitle("خزانة الأدوية")
-            .toolbar {
-                ToolbarItem(placement: .navigationBarTrailing) {
-                    Button { editing = Medication.blank() } label: {
-                        Image(systemName: "plus.circle.fill").font(.title3)
+        let groups = store.tomorrowSchedule
+
+        VStack(spacing: 14) {
+            if let first = groups.first {
+                VStack(alignment: .leading, spacing: 8) {
+                    Label("جرعات الغد", systemImage: "calendar")
+                        .font(.headline)
+                    Text(first.time.label)
+                        .font(.system(size: 42, weight: .bold, design: .rounded))
+                    Text("أول جرعة بعد \(durationText(store.minutesUntilTomorrow(first.time)))")
+                        .font(.subheadline)
+                        .opacity(0.9)
+                    if store.isDayConfirmed {
+                        Label("اليوم مؤكد ✓", systemImage: "checkmark.seal.fill")
+                            .font(.footnote.bold())
                     }
                 }
-            }
-            .sheet(item: $editing) { med in
-                MedEditor(med: med)
-                    .environmentObject(store)
-                    .environmentObject(settings)
-                    .environment(\.accent, accent)
-                    .environment(\.layoutDirection, .rightToLeft)
-                    .tint(accent)
-                    .preferredColorScheme(settings.value.appearance.scheme)
+                .foregroundStyle(Color.white)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .padding(18)
+                .background(LinearGradient(colors: settings.value.theme.hero,
+                                           startPoint: .topLeading, endPoint: .bottomTrailing),
+                            in: RoundedRectangle(cornerRadius: 26, style: .continuous))
+                .shadow(color: Color.black.opacity(0.14), radius: 12, x: 0, y: 5)
+
+                LazyVGrid(columns: [GridItem(.adaptive(minimum: 340), spacing: 14, alignment: .top)],
+                          spacing: 14) {
+                    ForEach(groups) { g in
+                        TomorrowSlotCard(group: g)
+                    }
+                }
+            } else {
+                Text("ما عندك جرعات مجدولة للغد")
+                    .foregroundStyle(Color.softText)
+                    .frame(maxWidth: .infinity)
+                    .card()
             }
         }
     }
 }
 
-struct CabinetCard: View {
+struct TomorrowSlotCard: View {
     @Environment(\.accent) private var accent
-    let med: Medication
+    let group: DoseGroup
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 8) {
+        let p = group.time.period
+        VStack(alignment: .leading, spacing: 6) {
             HStack(spacing: 10) {
-                Image(systemName: med.form.icon)
-                    .font(.title3)
-                    .foregroundStyle(accent)
-                    .frame(width: 36, height: 36)
-                    .background(accent.opacity(0.14), in: Circle())
-                VStack(alignment: .leading, spacing: 2) {
-                    Text(med.name).font(.headline)
-                    Text("\(med.doseText) · \(med.frequencyText)")
-                        .font(.subheadline).foregroundStyle(Color.softText)
-                }
+                Image(systemName: p.icon).foregroundStyle(p.color)
+                Text(group.time.label).font(.title3.bold()).foregroundStyle(p.color)
+                Text(p.title).font(.headline)
                 Spacer()
-                Image(systemName: "chevron.left").font(.footnote).foregroundStyle(Color.softText)
             }
-
-            if med.meal != .unspecified || !med.note.isEmpty {
-                let extra = [med.meal == .unspecified ? "" : med.meal.title, med.note]
-                    .filter { !$0.isEmpty }.joined(separator: " · ")
-                Text(extra).font(.footnote).foregroundStyle(Color.softText)
-            }
-
-            LazyVGrid(columns: [GridItem(.adaptive(minimum: 84))], alignment: .leading, spacing: 6) {
-                ForEach(med.times) { t in
-                    Text(t.label)
-                        .font(.caption.bold())
-                        .padding(.horizontal, 8).padding(.vertical, 3)
-                        .background(t.period.color.opacity(0.15), in: Capsule())
-                        .foregroundStyle(t.period.color)
+            ForEach(group.meds) { med in
+                HStack(spacing: 12) {
+                    RoundedRectangle(cornerRadius: 3).fill(med.color).frame(width: 5, height: 34)
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text(med.name).font(.body.weight(.semibold))
+                        if med.meal != .unspecified {
+                            Text(med.meal.title).font(.caption).foregroundStyle(Color.softText)
+                        }
+                    }
+                    Spacer()
+                    Text(med.doseText)
+                        .font(.subheadline.bold())
+                        .padding(.horizontal, 10).padding(.vertical, 5)
+                        .background(accent.opacity(0.14), in: Capsule())
+                        .foregroundStyle(accent)
                 }
-            }
-
-            if med.tracksStock {
-                HStack(spacing: 6) {
-                    Image(systemName: med.isLow ? "exclamationmark.triangle.fill" : "shippingbox.fill")
-                    Text(stockLine)
-                }
-                .font(.footnote.weight(.semibold))
-                .foregroundStyle(med.isLow ? Color.orange : Color.softText)
+                .padding(.vertical, 3)
             }
         }
         .frame(maxWidth: .infinity, alignment: .leading)
         .card()
-    }
-
-    private var stockLine: String {
-        var s = "المتوفر: \(med.stockText)"
-        if let d = med.daysLeft { s += " · يكفي حوالي \(d) يوم" }
-        return s
-    }
-}
-
-// MARK: - إضافة / تعديل دواء
-
-struct MedEditor: View {
-    @Environment(\.dismiss) private var dismiss
-    @EnvironmentObject var store: Store
-    @State private var med: Medication
-    @State private var pickerDate: Date =
-        Calendar.current.date(bySettingHour: 12, minute: 0, second: 0, of: Date()) ?? Date()
-    @State private var confirmDelete = false
-
-    private static let presets = [DoseTime(hour: 8, minute: 0),
-                                  DoseTime(hour: 14, minute: 0),
-                                  DoseTime(hour: 20, minute: 0)]
-
-    init(med: Medication) { _med = State(initialValue: med) }
-
-    private var isNew: Bool { !store.meds.contains { $0.id == med.id } }
-
-    private var canSave: Bool {
-        !med.name.trimmingCharacters(in: .whitespaces).isEmpty && !med.times.isEmpty
-    }
-
-    private var allTimes: [DoseTime] {
-        Array(Set(Self.presets + med.times)).sorted()
-    }
-
-    private func toggleTime(_ t: DoseTime) {
-        if let i = med.times.firstIndex(of: t) {
-            med.times.remove(at: i)
-        } else {
-            med.times.append(t)
-            med.times.sort()
-        }
-    }
-
-    private func addPicked() {
-        let c = Calendar.current.dateComponents([.hour, .minute], from: pickerDate)
-        let t = DoseTime(hour: c.hour ?? 8, minute: c.minute ?? 0)
-        if !med.times.contains(t) {
-            med.times.append(t)
-            med.times.sort()
-        }
-    }
-
-    var body: some View {
-        NavigationStack {
-            Form {
-                Section("بيانات الدواء") {
-                    TextField("اسم الدواء", text: $med.name)
-
-                    Picker("شكل الدواء", selection: $med.form) {
-                        ForEach(MedForm.allCases) { f in
-                            Label(f.title, systemImage: f.icon).tag(f)
-                        }
-                    }
-
-                    Stepper(value: $med.dose, in: 0.5...20, step: med.form.step) {
-                        HStack {
-                            Text("جرعة واحدة")
-                            Spacer()
-                            Text(med.doseText).bold()
-                        }
-                    }
-
-                    TextField("ملاحظات إضافية", text: $med.note, axis: .vertical)
-                }
-
-                Section("التعليمات والمواعيد") {
-                    Picker("علاقة الوجبة", selection: $med.meal) {
-                        ForEach(MealRelation.allCases) { m in
-                            Text(m.title).tag(m)
-                        }
-                    }
-
-                    VStack(alignment: .leading, spacing: 8) {
-                        Text("أوقات الأخذ").font(.subheadline).foregroundStyle(.secondary)
-                        LazyVGrid(columns: [GridItem(.adaptive(minimum: 92))], spacing: 8) {
-                            ForEach(allTimes) { t in
-                                let on = med.times.contains(t)
-                                Text(t.label)
-                                    .font(.subheadline.weight(.semibold))
-                                    .frame(maxWidth: .infinity)
-                                    .padding(.vertical, 8)
-                                    .background(on ? t.period.color.opacity(0.18) : Color.gray.opacity(0.12),
-                                                in: Capsule())
-                                    .foregroundStyle(on ? t.period.color : Color.secondary)
-                                    .onTapGesture { toggleTime(t) }
-                            }
-                        }
-                    }
-
-                    HStack {
-                        DatePicker("وقت آخر", selection: $pickerDate,
-                                   displayedComponents: .hourAndMinute)
-                        Button("إضافة") { addPicked() }
-                            .buttonStyle(.borderless)
-                    }
-                }
-
-                Section {
-                    Toggle("تتبع الحبات المتبقية", isOn: $med.tracksStock)
-                    if med.tracksStock {
-                        Stepper(value: $med.stock, in: 0...5000,
-                                step: med.form == .liquid ? 10 : 1) {
-                            HStack {
-                                Text("العدد المتوفر حالياً:")
-                                Spacer()
-                                Text(fmt(med.stock)).bold()
-                            }
-                        }
-                        Stepper(value: $med.lowStockAt, in: 0...500, step: 1) {
-                            HStack {
-                                Text("تنبيه النقص عند:")
-                                Spacer()
-                                Text(fmt(med.lowStockAt)).bold()
-                            }
-                        }
-                    }
-                } header: {
-                    Text("إدارة المخزون")
-                } footer: {
-                    if med.tracksStock {
-                        Text("ينقص المخزون تلقائياً كل ما علّمت جرعة، ويجيك إشعار لما يوصل حد التنبيه.")
-                    }
-                }
-
-                if !isNew {
-                    Section {
-                        Button("حذف الدواء", role: .destructive) { confirmDelete = true }
-                    }
-                }
-            }
-            .scrollContentBackground(.hidden)
-            .background(ThemedBackground().ignoresSafeArea())
-            .navigationTitle(isNew ? "دواء جديد" : "بيانات الدواء")
-            .navigationBarTitleDisplayMode(.inline)
-            .toolbar {
-                ToolbarItem(placement: .cancellationAction) {
-                    Button("إلغاء") { dismiss() }
-                }
-                ToolbarItem(placement: .confirmationAction) {
-                    Button("حفظ") {
-                        med.name = med.name.trimmingCharacters(in: .whitespaces)
-                        store.upsert(med)
-                        dismiss()
-                    }
-                    .disabled(!canSave)
-                }
-            }
-            .onChange(of: med.form) { f in
-                if f == .injection { med.dose = max(1, med.dose.rounded()) }
-            }
-            .confirmationDialog("حذف هذا الدواء؟", isPresented: $confirmDelete,
-                                titleVisibility: .visible) {
-                Button("حذف", role: .destructive) {
-                    store.delete(med.id)
-                    dismiss()
-                }
-            }
-        }
-    }
-}
-
-// MARK: - السجل
-
-struct DayStat: Identifiable {
-    let offset: Int
-    let date: Date
-    let done: Int
-    let total: Int?
-    let confirmedAt: Date?
-
-    var id: Int { offset }
-
-    var complete: Bool {
-        if let t = total { return done >= t }
-        return false
-    }
-
-    var ratio: Double {
-        if let t = total, t > 0 { return min(1, Double(done) / Double(t)) }
-        return 0
-    }
-}
-
-struct StatBox: View {
-    let value: String
-    let title: String
-
-    var body: some View {
-        VStack(spacing: 2) {
-            Text(value).font(.system(size: 26, weight: .bold, design: .rounded))
-            Text(title).font(.caption).foregroundStyle(Color.softText)
-        }
-        .frame(maxWidth: .infinity)
-    }
-}
-
-struct HistoryView: View {
-    @EnvironmentObject var store: Store
-    @Environment(\.accent) private var accent
-
-    private var stats: [DayStat] {
-        (0..<14).map { i in
-            let s = store.summary(daysAgo: i)
-            let d = Calendar.current.date(byAdding: .day, value: -i, to: Date()) ?? Date()
-            return DayStat(offset: i, date: d, done: s.done, total: s.total,
-                           confirmedAt: store.dayConfirmedDate(daysAgo: i))
-        }
-    }
-
-    private func streak(_ stats: [DayStat]) -> Int {
-        var n = 0
-        for s in stats {
-            if s.complete { n += 1 }
-            else if s.offset == 0 { continue }
-            else { break }
-        }
-        return n
-    }
-
-    private func adherence(_ stats: [DayStat]) -> Int? {
-        var done = 0
-        var total = 0
-        for s in stats {
-            guard let t = s.total else { continue }
-            if s.offset == 0 && s.done < t { continue }
-            done += min(s.done, t)
-            total += t
-        }
-        if total == 0 { return nil }
-        return Int((Double(done) / Double(total) * 100).rounded())
-    }
-
-    private func barColor(_ s: DayStat) -> Color {
-        if s.total == nil { return Color.gray.opacity(0.25) }
-        if s.confirmedAt != nil { return Color.green }
-        if s.complete { return Color.turquoise }
-        return accent
-    }
-
-    var body: some View {
-        let stats = self.stats
-        let fullDays = stats.filter { $0.complete }.count
-        let confirmedDays = stats.filter { $0.confirmedAt != nil }.count
-        let pct = adherence(stats)
-        let run = streak(stats)
-
-        NavigationStack {
-            ScrollView {
-                VStack(spacing: 12) {
-                    VStack(alignment: .leading, spacing: 14) {
-                        HStack(spacing: 8) {
-                            StatBox(value: pct.map { "\($0)%" } ?? "—", title: "الالتزام")
-                            StatBox(value: "\(fullDays)", title: "أيام مكتملة")
-                            StatBox(value: "\(confirmedDays)", title: "أيام مؤكدة")
-                        }
-
-                        if run > 1 {
-                            Label("\(run) أيام متتالية", systemImage: "flame.fill")
-                                .font(.subheadline.bold())
-                                .foregroundStyle(Color.orange)
-                        }
-
-                        HStack(alignment: .bottom, spacing: 6) {
-                            ForEach(stats) { s in
-                                RoundedRectangle(cornerRadius: 4)
-                                    .fill(barColor(s))
-                                    .frame(height: 6 + 54 * s.ratio)
-                                    .frame(maxWidth: .infinity)
-                            }
-                        }
-                        .frame(height: 62, alignment: .bottom)
-
-                        Text("الأخضر = يوم مؤكد · التركوازي = مكتمل بدون تأكيد")
-                            .font(.caption2).foregroundStyle(Color.softText)
-                    }
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                    .card()
-
-                    ForEach(stats) { s in
-                        HistoryRow(stat: s)
-                    }
-                }
-                .padding()
-            }
-            .background(ThemedBackground().ignoresSafeArea())
-            .navigationTitle("السجل")
-        }
-    }
-}
-
-struct HistoryRow: View {
-    @Environment(\.accent) private var accent
-    let stat: DayStat
-
-    var body: some View {
-        VStack(alignment: .leading, spacing: 8) {
-            HStack {
-                dayLabel
-                    .font(.headline)
-                if stat.confirmedAt != nil {
-                    Image(systemName: "checkmark.seal.fill").foregroundStyle(Color.green)
-                } else if stat.complete {
-                    Image(systemName: "checkmark.circle.fill").foregroundStyle(Color.turquoise)
-                }
-                Spacer()
-                if let t = stat.total {
-                    Text("\(stat.done)/\(t)").monospacedDigit().foregroundStyle(Color.softText)
-                } else {
-                    Text("لا يوجد تسجيل").font(.footnote).foregroundStyle(Color.softText)
-                }
-            }
-            if let at = stat.confirmedAt {
-                Text("مؤكد الساعة \(at.formatted(date: .omitted, time: .shortened))")
-                    .font(.caption).foregroundStyle(Color.green)
-            }
-            if stat.total != nil {
-                ProgressView(value: stat.ratio)
-                    .tint(stat.confirmedAt != nil ? Color.green : accent)
-            }
-        }
-        .card()
-    }
-
-    @ViewBuilder
-    private var dayLabel: some View {
-        if stat.offset == 0 {
-            Text("اليوم")
-        } else if stat.offset == 1 {
-            Text("أمس")
-        } else {
-            Text(stat.date, format: .dateTime.weekday(.wide).day().month(.wide))
-                .environment(\.locale, Locale(identifier: "ar_SA@calendar=gregorian"))
-        }
     }
 }

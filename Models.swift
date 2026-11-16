@@ -1,4 +1,5 @@
 import SwiftUI
+import UIKit
 
 // MARK: - أدوات مساعدة
 
@@ -9,6 +10,17 @@ func fmt(_ v: Double) -> String {
 func minutesNow() -> Int {
     let c = Calendar.current.dateComponents([.hour, .minute], from: Date())
     return (c.hour ?? 0) * 60 + (c.minute ?? 0)
+}
+
+/// ألوان الأدوية (لون مميز لكل دواء)
+enum MedPalette {
+    static let hexes: [UInt32] = [0xF5A524, 0x12A594, 0xE5484D, 0x3E63DD,
+                                  0x8E4EC6, 0x30A46C, 0xE54666, 0x0091FF]
+
+    static func color(_ i: Int) -> Color {
+        let n = hexes.count
+        return Color(UIColor(hex: hexes[((i % n) + n) % n]))
+    }
 }
 
 // MARK: - شكل الدواء
@@ -47,7 +59,6 @@ enum MedForm: String, CaseIterable, Codable, Identifiable {
 
     var step: Double { self == .injection ? 1 : 0.5 }
 
-    /// نص الجرعة: حبة، حبتين، حبة ونصف، 5 مل ...
     func text(_ q: Double) -> String {
         switch self {
         case .tablet: return countable(q, "حبة", "حبتين", "حبات")
@@ -155,12 +166,25 @@ struct Medication: Identifiable, Codable, Hashable {
     var tracksStock: Bool = false
     var stock: Double = 0
     var lowStockAt: Double = 5
+    var paused: Bool = false
+    var endDate: Date? = nil
+    var colorIndex: Int = 0
 
-    static func blank() -> Medication {
+    enum CodingKeys: String, CodingKey {
+        case id, name, form, dose, meal, times, note, tracksStock, stock, lowStockAt
+        case paused, endDate, colorIndex
+    }
+
+    static func blank(colorIndex: Int = 0) -> Medication {
         var m = Medication()
         m.times = [DoseTime(hour: 8, minute: 0)]
+        m.colorIndex = colorIndex
         return m
     }
+
+    var color: Color { MedPalette.color(colorIndex) }
+
+    var sortedSlots: [DoseTime] { times.sorted() }
 
     var doseText: String { form.text(dose) }
 
@@ -182,5 +206,45 @@ struct Medication: Identifiable, Codable, Hashable {
         let perDay = dose * Double(times.count)
         guard tracksStock, perDay > 0 else { return nil }
         return Int(stock / perDay)
+    }
+
+    /// هل الدواء فعّال في هذا اليوم؟ (مو موقوف ولا انتهت مدته)
+    func isActive(on date: Date) -> Bool {
+        if paused { return false }
+        if let e = endDate {
+            let cal = Calendar.current
+            return cal.startOfDay(for: e) >= cal.startOfDay(for: date)
+        }
+        return true
+    }
+
+    /// الأيام المتبقية في مدة العلاج (تشمل اليوم)
+    var courseDaysLeft: Int? {
+        guard let e = endDate else { return nil }
+        let cal = Calendar.current
+        let d = cal.dateComponents([.day], from: cal.startOfDay(for: Date()),
+                                   to: cal.startOfDay(for: e)).day ?? 0
+        return max(0, d + 1)
+    }
+}
+
+// قراءة مرنة: الحقول الجديدة ما تخرب بيانات النسخ القديمة
+extension Medication {
+    init(from decoder: Decoder) throws {
+        self.init()
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        id = try c.decodeIfPresent(UUID.self, forKey: .id) ?? UUID()
+        name = try c.decodeIfPresent(String.self, forKey: .name) ?? ""
+        form = try c.decodeIfPresent(MedForm.self, forKey: .form) ?? .tablet
+        dose = try c.decodeIfPresent(Double.self, forKey: .dose) ?? 1
+        meal = try c.decodeIfPresent(MealRelation.self, forKey: .meal) ?? .unspecified
+        times = try c.decodeIfPresent([DoseTime].self, forKey: .times) ?? []
+        note = try c.decodeIfPresent(String.self, forKey: .note) ?? ""
+        tracksStock = try c.decodeIfPresent(Bool.self, forKey: .tracksStock) ?? false
+        stock = try c.decodeIfPresent(Double.self, forKey: .stock) ?? 0
+        lowStockAt = try c.decodeIfPresent(Double.self, forKey: .lowStockAt) ?? 5
+        paused = try c.decodeIfPresent(Bool.self, forKey: .paused) ?? false
+        endDate = try c.decodeIfPresent(Date.self, forKey: .endDate)
+        colorIndex = try c.decodeIfPresent(Int.self, forKey: .colorIndex) ?? 0
     }
 }
