@@ -177,6 +177,8 @@ final class SettingsStore: ObservableObject {
         }
     }
 
+    func resetToDefaults() { value = AppSettings() }
+
     private init() {
         value = AppSettings.load()
         Digits.arabic = value.arabicDigits

@@ -1,6 +1,7 @@
 import SwiftUI
 import UIKit
 import UserNotifications
+import LocalAuthentication
 
 // MARK: - الإعدادات
 
@@ -11,6 +12,7 @@ struct SettingsView: View {
     @Environment(\.scenePhase) private var phase
     @State private var notifOK = true
     @State private var showBackup = false
+    @State private var resetKind: ResetKind?
 
     private var eodDate: Binding<Date> {
         Binding(
@@ -37,6 +39,7 @@ struct SettingsView: View {
                 confirmSection
                 privacySection
                 dataSection
+                dangerSection
                 aboutSection
                 Section { Color.clear.frame(height: 16) }
                     .listRowBackground(Color.clear)
@@ -53,6 +56,9 @@ struct SettingsView: View {
             }
             .sheet(isPresented: $showBackup) {
                 BackupView().appSheetEnv(store, settingsStore)
+            }
+            .sheet(item: $resetKind) { k in
+                ResetSheet(kind: k).appSheetEnv(store, settingsStore)
             }
         }
     }
@@ -284,6 +290,25 @@ struct SettingsView: View {
         }
     }
 
+    private var dangerSection: some View {
+        Section {
+            Button(role: .destructive) {
+                resetKind = .deleteMeds
+            } label: {
+                Label("حذف كل الأدوية", systemImage: "trash.fill")
+            }
+            Button(role: .destructive) {
+                resetKind = .factory
+            } label: {
+                Label("إعادة التطبيق كأنه جديد", systemImage: "arrow.counterclockwise.circle.fill")
+            }
+        } header: {
+            Text("منطقة الخطر")
+        } footer: {
+            Text("العمليتان تحتاجان كود تأكيد وFace ID أو رمز الجهاز، ولا يمكن التراجع عنهما.")
+        }
+    }
+
     private var dataSectionOld: some View {
         Section {
             Button {
@@ -497,5 +522,114 @@ struct DeveloperView: View {
         .navigationTitle("صفحة المطور")
         .navigationBarTitleDisplayMode(.inline)
         .task { await reload() }
+    }
+}
+
+
+// MARK: - الحذف وإعادة الضبط
+
+enum ResetKind: String, Identifiable {
+    case deleteMeds, factory
+    var id: String { rawValue }
+}
+
+struct ResetSheet: View {
+    let kind: ResetKind
+    @Environment(\.dismiss) private var dismiss
+    @EnvironmentObject var store: Store
+    @State private var code = String(Int.random(in: 1000...9999))
+    @State private var typed = ""
+    @State private var busy = false
+    @State private var done = false
+    @State private var error: String?
+
+    private var title: String { kind == .factory ? "إعادة التطبيق كأنه جديد" : "حذف كل الأدوية" }
+
+    private var details: String {
+        kind == .factory
+        ? "يُحذف: كل الأدوية، السجل والتأكيدات، إعدادات المسكّن، وكل الإعدادات (ترجع للافتراضي) والتنبيهات المجدولة. يرجع التطبيق فاضي مثل أول تشغيل."
+        : "يُحذف: كل الأدوية وتنبيهاتها وسجل اليوم. يبقى: السجل القديم، إعدادات المسكّن، وإعدادات التطبيق."
+    }
+
+    private func normalized(_ s: String) -> String {
+        let map: [Character: Character] = ["٠":"0","١":"1","٢":"2","٣":"3","٤":"4","٥":"5","٦":"6","٧":"7","٨":"8","٩":"9"]
+        return String(s.map { map[$0] ?? $0 }).trimmingCharacters(in: .whitespaces)
+    }
+
+    private var codeOK: Bool { normalized(typed) == code }
+
+    var body: some View {
+        NavigationStack {
+            Form {
+                Section {
+                    Text(details)
+                    Text("ما فيه تراجع بعد التأكيد.").foregroundStyle(.red)
+                }
+                Section {
+                    ShareLink(item: store.exportBackup()) {
+                        Label("احفظ نسخة احتياطية أول", systemImage: "square.and.arrow.up")
+                    }
+                } footer: {
+                    Text("ننصحك تحفظ نسخة قبل الحذف، تقدر ترجّعها لاحقاً من النسخ الاحتياطي.")
+                }
+                Section {
+                    Text(Digits.s(code))
+                        .font(.system(size: 34, weight: .bold, design: .rounded))
+                        .frame(maxWidth: .infinity)
+                    TextField("اكتب الكود هنا", text: $typed)
+                        .keyboardType(.numberPad)
+                        .multilineTextAlignment(.center)
+                } header: {
+                    Text("كود التأكيد")
+                }
+                if let e = error {
+                    Section { Text(e).foregroundStyle(.red) }
+                }
+                Section {
+                    Button(role: .destructive) {
+                        authenticate()
+                    } label: {
+                        Text(busy ? "..." : title).frame(maxWidth: .infinity)
+                    }
+                    .disabled(!codeOK || busy)
+                }
+            }
+            .keyboardTools()
+            .navigationTitle(title)
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) {
+                    Button("إلغاء") { dismiss() }
+                }
+            }
+            .alert("تم", isPresented: $done) {
+                Button("تمام") { dismiss() }
+            } message: {
+                Text(kind == .factory ? "رجع التطبيق كأنه جديد." : "انحذفت كل الأدوية.")
+            }
+        }
+    }
+
+    private func authenticate() {
+        error = nil
+        let ctx = LAContext()
+        var err: NSError?
+        guard ctx.canEvaluatePolicy(.deviceOwnerAuthentication, error: &err) else {
+            // ما فيه رمز جهاز: نكتفي بكود التأكيد
+            perform()
+            return
+        }
+        busy = true
+        ctx.evaluatePolicy(.deviceOwnerAuthentication, localizedReason: "تأكيد " + title) { ok, _ in
+            DispatchQueue.main.async {
+                busy = false
+                if ok { perform() } else { error = "ما تم التحقق، ما انحذف شيء." }
+            }
+        }
+    }
+
+    private func perform() {
+        if kind == .factory { store.factoryReset() } else { store.deleteAllMeds() }
+        done = true
     }
 }

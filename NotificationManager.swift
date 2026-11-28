@@ -110,7 +110,13 @@ final class NotificationManager: NSObject, UNUserNotificationCenterDelegate {
 
     // MARK: - تذكير تأكيد نهاية اليوم (14 يوم قدّام، ويُلغى اليوم لو تأكد)
 
-    func scheduleEndOfDay(todayDone: Bool) {
+    func cancelAll() {
+        let c = UNUserNotificationCenter.current()
+        c.removeAllPendingNotificationRequests()
+        c.removeAllDeliveredNotifications()
+    }
+
+    func scheduleEndOfDay(todayDone: Bool, hasMeds: Bool = true) {
         let s = AppSettings.load()
         let center = UNUserNotificationCenter.current()
 
@@ -118,7 +124,7 @@ final class NotificationManager: NSObject, UNUserNotificationCenterDelegate {
             guard let self = self else { return }
             let old = pending.map { $0.identifier }.filter { $0.hasPrefix("eod-") }
             center.removePendingNotificationRequests(withIdentifiers: old)
-            guard s.endOfDayReminder else { return }
+            guard s.endOfDayReminder, hasMeds else { return }
 
             let cal = Calendar.current
             let now = Date()
@@ -204,36 +210,53 @@ final class NotificationManager: NSObject, UNUserNotificationCenterDelegate {
         UNUserNotificationCenter.current().removePendingNotificationRequests(withIdentifiers: ["prn-ready"])
     }
 
-    // MARK: - UNUserNotificationCenterDelegate
+    // MARK: - UNUserNotificationCenterDelegate (نسخة مستقرة بالـ completion handlers)
 
+    /// يظهر الإشعار حتى لو التطبيق مفتوح
     func userNotificationCenter(_ center: UNUserNotificationCenter,
-                                willPresent notification: UNNotification) async
-        -> UNNotificationPresentationOptions {
-        [.banner, .list, .sound]
+                                willPresent notification: UNNotification,
+                                withCompletionHandler completionHandler:
+                                    @escaping (UNNotificationPresentationOptions) -> Void) {
+        completionHandler([.banner, .list, .sound])
     }
 
+    /// الضغط على الإشعار نفسه (يفتح التطبيق) أو على أحد أزراره
     func userNotificationCenter(_ center: UNUserNotificationCenter,
-                                didReceive response: UNNotificationResponse) async {
-        let original = response.notification.request.content
+                                didReceive response: UNNotificationResponse,
+                                withCompletionHandler completionHandler: @escaping () -> Void) {
+        let content = response.notification.request.content
+        let timeId = content.userInfo["time"] as? Int
 
         switch response.actionIdentifier {
         case Self.takenAction:
-            guard let timeId = original.userInfo["time"] as? Int else { return }
-            await MainActor.run { Store.shared.markDosesTaken(timeId: timeId) }
+            guard let t = timeId else { break }
+            Task { @MainActor in
+                Store.shared.markDosesTaken(timeId: t)
+                completionHandler()
+            }
+            return
 
         case Self.snoozeAction:
-            guard let timeId = original.userInfo["time"] as? Int,
-                  let content = original.mutableCopy() as? UNMutableNotificationContent else { return }
+            guard let t = timeId,
+                  let copy = content.mutableCopy() as? UNMutableNotificationContent else { break }
             let minutes = max(1, AppSettings.load().snoozeMinutes)
-            let trigger = UNTimeIntervalNotificationTrigger(timeInterval: Double(minutes) * 60, repeats: false)
-            try? await center.add(UNNotificationRequest(identifier: "snooze-\(timeId)",
-                                                        content: content, trigger: trigger))
+            let trigger = UNTimeIntervalNotificationTrigger(timeInterval: Double(minutes) * 60,
+                                                            repeats: false)
+            let req = UNNotificationRequest(identifier: "snooze-\(t)", content: copy, trigger: trigger)
+            center.add(req) { _ in completionHandler() }
+            return
 
         case Self.confirmDayAction:
-            await MainActor.run { Store.shared.confirmDayIfComplete() }
+            Task { @MainActor in
+                Store.shared.confirmDayIfComplete()
+                completionHandler()
+            }
+            return
 
         default:
-            break
+            break   // الضغط العادي على الإشعار: التطبيق يفتح بس
         }
+
+        completionHandler()
     }
 }

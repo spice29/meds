@@ -1,10 +1,21 @@
 import SwiftUI
 import LocalAuthentication
+import UIKit
 
 // ملاحظة: اسم الملف MedsApp.swift عشان يستبدل ملف التطبيق القديم تلقائياً عند الرفع على GitHub.
 
+/// يضبط مستقبل الإشعارات قبل ما يخلص تشغيل التطبيق (مهم لما يفتح من الضغط على إشعار)
+final class AppDelegate: NSObject, UIApplicationDelegate {
+    func application(_ application: UIApplication,
+                     didFinishLaunchingWithOptions launchOptions: [UIApplication.LaunchOptionsKey: Any]? = nil) -> Bool {
+        NotificationManager.shared.configure()
+        return true
+    }
+}
+
 @main
 struct JoratiApp: App {
+    @UIApplicationDelegateAdaptor(AppDelegate.self) private var appDelegate
     @StateObject private var store = Store.shared
     @StateObject private var settings = SettingsStore.shared
 

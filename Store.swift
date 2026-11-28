@@ -238,7 +238,44 @@ final class Store: ObservableObject {
     }
 
     func refreshEndOfDay() {
-        NotificationManager.shared.scheduleEndOfDay(todayDone: isDayConfirmed || totalToday == 0)
+        NotificationManager.shared.scheduleEndOfDay(todayDone: isDayConfirmed || totalToday == 0,
+                                                    hasMeds: !activeMeds.isEmpty)
+    }
+
+    // MARK: - الحذف الكامل
+
+    /// يحذف كل الأدوية ويصفّر سجل اليوم فقط. السجل القديم والمسكّن والإعدادات تبقى.
+    func deleteAllMeds() {
+        meds = []
+        let k = todayKey
+        log[k] = nil
+        takenAt[k] = nil
+        confirms[k] = nil
+        dayConfirmed[k] = nil
+        skipped[k] = nil
+        totals[k] = nil
+        persist()
+        NotificationManager.shared.reschedule([])
+        refreshEndOfDay()
+        refreshPrnReminder()
+    }
+
+    /// يرجّع التطبيق كأنه جديد: أدوية، سجل، مسكّن، إعدادات، وكل التنبيهات. يحفظ الحالة الفاضية عشان ما ترجع الأدوية التجريبية.
+    func factoryReset() {
+        meds = []
+        log = [:]
+        totals = [:]
+        confirms = [:]
+        dayConfirmed = [:]
+        takenAt = [:]
+        skipped = [:]
+        prnLog = [:]
+        prnPain = [:]
+        prn = PRNConfig()
+        persist()
+        NotificationManager.shared.cancelAll()
+        SettingsStore.shared.resetToDefaults()
+        refreshEndOfDay()
     }
 
     // MARK: - التأكيدات
