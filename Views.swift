@@ -190,7 +190,7 @@ struct TodayContent: View {
                 ForEach(store.schedule) { g in
                     SlotCard(group: g)
                 }
-                PRNCard()
+                if store.prn.enabled { PRNCard() }
             }
 
             if !store.activeMeds.isEmpty {

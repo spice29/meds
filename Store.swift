@@ -7,6 +7,8 @@ struct DoseGroup: Identifiable {
 }
 
 struct PRNConfig: Codable, Equatable {
+    /// تشغيل/إيقاف المسكّن بالكامل (الجديد يبدأ مقفل، والقديم يبقى شغّال)
+    var enabled: Bool = false
     var name: String = "المسكّن"
     var form: MedForm = .tablet
     var dose: Double = 1
@@ -23,6 +25,7 @@ struct PRNConfig: Codable, Equatable {
 
     init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
+        enabled = try c.decodeIfPresent(Bool.self, forKey: .enabled) ?? true
         name = try c.decodeIfPresent(String.self, forKey: .name) ?? "المسكّن"
         form = try c.decodeIfPresent(MedForm.self, forKey: .form) ?? .tablet
         dose = try c.decodeIfPresent(Double.self, forKey: .dose) ?? 1
@@ -490,6 +493,7 @@ final class Store: ObservableObject {
 
     @discardableResult
     func logPrn(force: Bool = false) -> PRNResult {
+        guard prn.enabled else { return .courseEnded }
         if !force {
             if prn.courseEnded { return .courseEnded }
             if prnLimitReached { return .limitReached }
@@ -540,6 +544,13 @@ final class Store: ObservableObject {
         refreshPrnReminder()
     }
 
+    /// تشغيل أو إيقاف المسكّن. الإيقاف يخفي بطاقته ويلغي تنبيهه، والسجل القديم يبقى.
+    func setPrnEnabled(_ on: Bool) {
+        prn.enabled = on
+        persist()
+        refreshPrnReminder()
+    }
+
     func setPrnInterval(_ m: Int) {
         prn.intervalMinutes = m
         persist()
@@ -547,7 +558,7 @@ final class Store: ObservableObject {
     }
 
     func refreshPrnReminder() {
-        if SettingsStore.shared.value.prnReadyReminder,
+        if prn.enabled, SettingsStore.shared.value.prnReadyReminder,
            let n = prnNextAllowed, n > Date() {
             NotificationManager.shared.schedulePrnReady(at: n, name: prn.name)
         } else {
@@ -630,6 +641,7 @@ final class Store: ObservableObject {
                 prnLines.append("  - \(DateText.gregorian(d)): \(Digits.n(c)) جرعات")
             }
         }
+        if prn.enabled || prnTotal > 0 {
         lines.append("")
         lines.append("\(prn.name) (\(prn.doseText) كل \(Digits.n(prn.intervalMinutes / 60)) ساعات):")
         if prnLines.isEmpty {
@@ -637,6 +649,7 @@ final class Store: ObservableObject {
         } else {
             lines.append("  المجموع آخر 14 يوم: \(Digits.n(prnTotal)) جرعة")
             lines.append(contentsOf: prnLines)
+        }
         }
         return lines.joined(separator: "\n")
     }

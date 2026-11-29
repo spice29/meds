@@ -199,15 +199,23 @@ struct SettingsView: View {
 
     private var prnSection: some View {
         Section {
-            NavigationLink {
-                PRNSettingsView()
-            } label: {
-                Label("إعدادات المسكّن", systemImage: "cross.vial.fill")
+            Toggle(isOn: Binding(get: { store.prn.enabled },
+                                 set: { store.setPrnEnabled($0) })) {
+                Label("تفعيل المسكّن", systemImage: "cross.vial.fill")
+            }
+            if store.prn.enabled {
+                NavigationLink {
+                    PRNSettingsView()
+                } label: {
+                    Label("إعدادات المسكّن", systemImage: "slider.horizontal.3")
+                }
             }
         } header: {
             Text("المسكّن (عند الحاجة)")
         } footer: {
-            Text("غيّر اسم المسكّن ونوعه وعدد الحبات والفاصل بين الجرعات ومدة الاستخدام بالأيام.")
+            Text(store.prn.enabled
+                 ? "غيّر اسم المسكّن ونوعه وعدد الحبات والفاصل بين الجرعات ومدة الاستخدام بالأيام."
+                 : "المسكّن مقفل: ما يظهر في الرئيسية ولا تجيك تنبيهاته. فعّله لو احتجته (السجل القديم يبقى).")
         }
     }
 
