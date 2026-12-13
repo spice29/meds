@@ -225,6 +225,11 @@ final class Store: ObservableObject {
         return (done, (total ?? 0) == 0 ? nil : total)
     }
 
+    /// مفتاح يوم سابق (للتحليلات)
+    func dayKey(daysAgo i: Int) -> String {
+        Self.key(for: Calendar.current.date(byAdding: .day, value: -i, to: logicalDate()) ?? Date())
+    }
+
     func dayConfirmedDate(daysAgo i: Int) -> Date? {
         let d = Calendar.current.date(byAdding: .day, value: -i, to: logicalDate()) ?? Date()
         if let t = dayConfirmed[Self.key(for: d)] { return Date(timeIntervalSince1970: t) }
@@ -250,6 +255,7 @@ final class Store: ObservableObject {
     /// يحذف كل الأدوية ويصفّر سجل اليوم فقط. السجل القديم والمسكّن والإعدادات تبقى.
     func deleteAllMeds() {
         meds = []
+        MedPhotos.shared.deleteAll()
         let k = todayKey
         log[k] = nil
         takenAt[k] = nil
@@ -266,6 +272,7 @@ final class Store: ObservableObject {
     /// يرجّع التطبيق كأنه جديد: أدوية، سجل، مسكّن، إعدادات، وكل التنبيهات. يحفظ الحالة الفاضية عشان ما ترجع الأدوية التجريبية.
     func factoryReset() {
         meds = []
+        MedPhotos.shared.deleteAll()
         log = [:]
         totals = [:]
         confirms = [:]
@@ -444,6 +451,7 @@ final class Store: ObservableObject {
 
     func delete(_ id: UUID) {
         meds.removeAll { $0.id == id }
+        MedPhotos.shared.delete(id)
         let prefix = id.uuidString + "|"
         log = log.mapValues { set in set.filter { !$0.hasPrefix(prefix) } }
         takenAt = takenAt.mapValues { d in d.filter { !$0.key.hasPrefix(prefix) } }

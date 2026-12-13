@@ -14,9 +14,10 @@ targets:
       path: Info.plist
       properties:
         CFBundleDisplayName: جرعتي
-        CFBundleShortVersionString: "6.3"
-        CFBundleVersion: "9"
+        CFBundleShortVersionString: "6.4"
+        CFBundleVersion: "10"
         NSFaceIDUsageDescription: لحماية بيانات أدويتك
+        NSCameraUsageDescription: لتصوير علبة الدواء وحفظ صورتها في التطبيق
         UILaunchScreen: {}
         UISupportedInterfaceOrientations:
           - UIInterfaceOrientationPortrait

@@ -119,6 +119,8 @@ struct HistoryView: View {
                     .frame(maxWidth: .infinity, alignment: .leading)
                     .card()
 
+                    InsightsCard()
+
                     LazyVGrid(columns: [GridItem(.adaptive(minimum: 320), spacing: 12, alignment: .top)],
                               spacing: 12) {
                         ForEach(stats) { s in

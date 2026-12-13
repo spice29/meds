@@ -475,11 +475,20 @@ struct DoseRow: View {
     @EnvironmentObject var settings: SettingsStore
     @Environment(\.accent) private var accent
     @Environment(\.dynamicTypeSize) private var typeSize
+    @ObservedObject private var photos = MedPhotos.shared
     let med: Medication
     let time: DoseTime
     let locked: Bool
 
     private var taken: Bool { store.isTaken(med, time) }
+
+    /// صورة العلبة جنب الاسم لو المستخدم أضافها
+    @ViewBuilder private var thumb: some View {
+        if photos.hasPhoto(med.id) {
+            MedIcon(med: med, size: 36)
+                .opacity(taken ? 0.55 : 1)
+        }
+    }
 
     private var infoLine: String {
         var parts: [String] = []
@@ -546,6 +555,7 @@ struct DoseRow: View {
                     VStack(alignment: .leading, spacing: 8) {
                         HStack(spacing: 12) {
                             bar
+                            thumb
                             textBlock
                             Spacer(minLength: 6)
                             check
@@ -555,6 +565,7 @@ struct DoseRow: View {
                 } else {
                     HStack(spacing: 12) {
                         bar
+                        thumb
                         textBlock
                         Spacer(minLength: 6)
                         chip

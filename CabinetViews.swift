@@ -110,11 +110,7 @@ struct CabinetCard: View {
             HStack(spacing: 10) {
                 Button(action: onEdit) {
                     HStack(spacing: 10) {
-                        Image(systemName: med.form.icon)
-                            .font(.title3)
-                            .foregroundStyle(Color.white)
-                            .frame(width: 38, height: 38)
-                            .background(med.color, in: Circle())
+                        MedIcon(med: med, size: 44)
                         VStack(alignment: .leading, spacing: 2) {
                             Text(med.name).font(.headline)
                             Text("\(med.doseText) · \(med.frequencyText)")
@@ -205,6 +201,7 @@ struct MedEditor: View {
     @State private var pickHour = 12
     @State private var pickMinute = 0
     @State private var confirmDelete = false
+    @State private var photoEdit: PhotoEdit = .unchanged
 
     private static let presets = [DoseTime(hour: 8, minute: 0),
                                   DoseTime(hour: 14, minute: 0),
@@ -285,6 +282,8 @@ struct MedEditor: View {
                         }
                     }
                 }
+
+                MedPhotoSection(medID: med.id, edit: $photoEdit)
 
                 Section("التعليمات والمواعيد") {
                     Picker("علاقة الوجبة", selection: $med.meal) {
@@ -379,6 +378,11 @@ struct MedEditor: View {
                         med.name = med.name.trimmingCharacters(in: .whitespaces)
                         med.endDate = hasEnd ? endDate : nil
                         store.upsert(med)
+                        switch photoEdit {
+                        case .replaced(let img): MedPhotos.shared.save(img, for: med.id)
+                        case .removed: MedPhotos.shared.delete(med.id)
+                        case .unchanged: break
+                        }
                         dismiss()
                     }
                     .disabled(!canSave)
